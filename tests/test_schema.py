@@ -1,46 +1,86 @@
+import numpy as np
 import pytest
 
-pytest.importorskip("spatialdata")
+tifffile = pytest.importorskip("tifffile")
 
-from usbb.data.schema import SchemaError, validate, validate_store
+from usbb.data.schema import SchemaError, read_store, validate
 from usbb.data.synthetic import synthetic_store
 
 
-def test_synthetic_store_is_valid():
-    validate(synthetic_store())
+@pytest.fixture
+def store(tmp_path):
+    return synthetic_store(tmp_path / "synthetic_a")
 
 
-def test_store_validates_after_a_zarr_round_trip(tmp_path):
-    synthetic_store().write(tmp_path / "a.zarr")
-    validate_store(tmp_path / "a.zarr")
+def test_store_reads_back_valid_after_writing(store):
+    again = read_store(store.folder)
+    assert again.info == store.info and sorted(again.tables) == sorted(store.tables)
 
 
-def test_one_error_lists_every_violation():
-    sdata = synthetic_store()
-    del sdata.attrs["usbb"]["licence"]
-    sdata.shapes["spots"]["radius"] = 30.0
-    sdata.tables["spot_rna"].layers["counts"].data[0] = -1
+def test_one_error_lists_every_violation(store):
+    del store.info["licence"]
+    store.tables["spot_rna"].X.data[0] = -1
+    store.tables["spot_protein"].obsm["spatial"][:, 0] = 1e6
     with pytest.raises(SchemaError) as error:
-        validate(sdata)
-    assert all(word in str(error.value) for word in ("licence", "radius", "non-negative"))
+        validate(store)
+    assert all(word in str(error.value) for word in ("licence", "non-negative", "outside"))
 
 
-def test_unbaked_nonrigid_registration_is_refused():
-    sdata = synthetic_store()
-    sdata.attrs["usbb"]["registration"][0].update(kind="nonrigid", baked=False)
+def test_unbaked_nonrigid_registration_is_refused(store):
+    store.info["registration"][0].update(kind="nonrigid", baked=False)
     with pytest.raises(SchemaError, match="non-rigid"):
-        validate(sdata)
+        validate(store)
 
 
-def test_every_modality_needs_a_pairing():
-    sdata = synthetic_store()
-    del sdata.attrs["usbb"]["pairing"]["protein"]
+def test_every_modality_needs_a_pairing(store):
+    del store.info["pairing"]["protein"]
     with pytest.raises(SchemaError, match="pairing\\['protein'\\]"):
-        validate(sdata)
+        validate(store)
 
 
-def test_pseudospot_ids_must_exist():
-    sdata = synthetic_store()
-    sdata.tables["cell_protein"].obs["pseudospot_id"] = "nowhere"
+def test_pseudospot_ids_must_exist(store):
+    store.tables["cell_protein"].obs["pseudospot_id"] = "nowhere"
     with pytest.raises(SchemaError, match="pseudospot_id"):
-        validate(sdata)
+        validate(store)
+
+
+@pytest.mark.parametrize(
+    "key, value, message",
+    [
+        ("pairing", ["he", "rna"], "pairing must map"),
+        ("pairing", {"he": ["same_section"]}, r"pairing\['he'\]"),
+        ("registration", {"moving": "cell_protein"}, "registration must be a list"),
+        ("registration", ["cell_protein"], r"registration\[0\] must be a mapping"),
+        ("sections", "synthetic_a_s1", "sections must be"),
+        ("he", "he.tif", "he must be"),
+        ("he", {"file": "he.tif", "um_per_px": "1", "offset_um": [0.0]}, "he um_per_px"),
+    ],
+)
+def test_values_of_the_wrong_shape_are_violations_not_crashes(store, key, value, message):
+    store.info[key] = value
+    with pytest.raises(SchemaError, match=message):
+        validate(store)
+
+
+def test_registration_qc_must_be_a_mapping(store):
+    store.info["registration"][0]["qc"] = [0.0]
+    with pytest.raises(SchemaError, match="qc needs"):
+        validate(store)
+
+
+def test_table_with_a_list_where_a_value_is_expected_is_a_violation(store):
+    store.tables["spot_rna"].uns["value_scale"] = ["raw_counts"]
+    with pytest.raises(SchemaError, match="value_scale"):
+        validate(store)
+
+
+def test_unreadable_table_is_a_schema_error(store):
+    (store.folder / "cell_protein.h5ad").write_bytes(b"not an h5ad file")
+    with pytest.raises(SchemaError, match="cannot be read"):
+        read_store(store.folder)
+
+
+def test_he_must_be_interleaved_uint8_rgb(store):
+    tifffile.imwrite(store.folder / "he.tif", np.zeros((8, 8, 4), np.uint8), photometric="rgb")
+    with pytest.raises(SchemaError, match="uint8 RGB"):
+        read_store(store.folder)

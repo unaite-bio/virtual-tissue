@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import spatialdata as sd
 from scipy import sparse
-from scipy.spatial import cKDTree
-from spatialdata.models import Image2DModel, Labels2DModel
-from spatialdata.transformations import Identity, Scale
 
-from usbb.data.schema import SCHEMA_VERSION, SPOT_RADIUS_UM, circles, table
+from usbb.data.schema import SCHEMA_VERSION, Store, read_store, table, write_store
 
 IMAGE_PX = 600  # at 1 µm per pixel
 PROTEINS = pd.DataFrame(
@@ -24,19 +20,19 @@ PROTEINS = pd.DataFrame(
 )
 
 
-def synthetic_store(store_id: str = "synthetic_a", seed: int = 0) -> sd.SpatialData:
-    """36 spots (20 genes, 5 proteins), a 600 x 600 px H&E at 1 µm/px, 150 cells, two patients."""
+def synthetic_store(folder, store_id: str = "synthetic_a", seed: int = 0) -> Store:
+    """Write to `folder` and return a store of 36 spots (20 genes, 5 proteins), 150 cells, two patients.
+
+    The H&E image is 600 x 600 px at 1 µm per pixel.
+    """
     rng = np.random.default_rng(seed)
     row, col = np.divmod(np.arange(36), 6)
     spot_xy = np.column_stack([40.0 + 100 * col + 50 * (row % 2), 40.0 + 50 * np.sqrt(3) * row])
     row, col = np.divmod(np.arange(150), 15)
     cell_xy = np.column_stack([20.0 + 40 * col, 20.0 + 60 * row]) + rng.uniform(-5, 5, (150, 2))
-    pixel_centres = np.stack(np.meshgrid(np.arange(IMAGE_PX), np.arange(IMAGE_PX)), -1) + 0.5
-    distance, nearest = cKDTree(cell_xy).query(pixel_centres.reshape(-1, 2))
-    cells = np.where(distance <= 5, nearest + 1, 0).reshape(IMAGE_PX, IMAGE_PX).astype(np.int32)
     units = {
         "spot": ([f"spot{i:02d}" for i in range(36)], spot_xy),
-        "cell": (np.arange(1, 151), cell_xy),
+        "cell": ([f"cell{i:03d}" for i in range(150)], cell_xy),
     }
     genes = pd.DataFrame(
         {"gene_symbol": [f"GENE{i}" for i in range(20)]}, index=[f"ENSG{i:011d}" for i in range(20)]
@@ -63,7 +59,7 @@ def synthetic_store(store_id: str = "synthetic_a", seed: int = 0) -> sd.SpatialD
         matrix = matrix.astype(np.int32 if value_scale == "raw_counts" else np.float32)
         tables[name] = table(name, ids, obs, var.copy(), matrix, xy, value_scale)
     same_section = {"kind": "same_section", "source": "synthetic"}
-    attrs = {
+    info = {
         "schema_version": SCHEMA_VERSION,
         "dataset_key": "synthetic",
         "store_id": store_id,
@@ -75,7 +71,7 @@ def synthetic_store(store_id: str = "synthetic_a", seed: int = 0) -> sd.SpatialD
         "pairing": {"he": same_section, "rna": same_section, "protein": same_section},
         "registration": [
             {
-                "moving": "cells",
+                "moving": "cell_protein",
                 "reference": "he",
                 "kind": "identity",
                 "baked": False,
@@ -85,17 +81,8 @@ def synthetic_store(store_id: str = "synthetic_a", seed: int = 0) -> sd.SpatialD
             }
         ],
         "provenance": {"generator": "usbb.data.synthetic.synthetic_store", "seed": seed},
+        "he": {"file": "he.tif", "um_per_px": 1.0, "offset_um": [0.0, 0.0]},
     }
-    pixels = rng.integers(0, 256, (3, IMAGE_PX, IMAGE_PX), dtype=np.uint8)
-    one_um = {"global": Scale([1.0, 1.0], axes=("y", "x"))}
-    he = Image2DModel.parse(
-        pixels, dims=("c", "y", "x"), c_coords=list("rgb"), transformations=one_um
-    )
-    labels = Labels2DModel.parse(cells, dims=("y", "x"), transformations={"global": Identity()})
-    return sd.SpatialData(
-        images={"he": he},
-        labels={"cells": labels},
-        shapes={"spots": circles(spot_xy, units["spot"][0], SPOT_RADIUS_UM)},
-        tables=tables,
-        attrs={"usbb": attrs},
-    )
+    pixels = rng.integers(0, 256, (IMAGE_PX, IMAGE_PX, 3), dtype=np.uint8)
+    write_store(folder, info, tables, pixels)
+    return read_store(folder)

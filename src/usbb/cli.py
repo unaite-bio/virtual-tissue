@@ -33,10 +33,8 @@ def main(argv=None) -> None:
         help="lock file of the method's environment, hashed into the run key",
     )
 
-    validate = commands.add_parser(
-        "validate", help="check a SpatialData store against the usbb schema"
-    )
-    validate.add_argument("store", help="path to a <store_id>.zarr store")
+    validate = commands.add_parser("validate", help="check a store folder against the usbb schema")
+    validate.add_argument("store", help="path to a store folder (the one holding store.yaml)")
 
     args = parser.parse_args(argv)
     if args.command == "run":
@@ -52,9 +50,9 @@ def main(argv=None) -> None:
         )
         print(output)
     else:
-        from usbb.data.schema import validate_store  # spatialdata exists in the core env only
+        from usbb.data.schema import read_store  # scipy and tifffile exist in the core env only
 
-        validate_store(args.store)
+        read_store(args.store)
         print(f"{args.store} is a valid usbb store")
 
 
