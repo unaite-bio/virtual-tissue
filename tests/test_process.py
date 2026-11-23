@@ -3,9 +3,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-pytest.importorskip("spatialdata")
+tifffile = pytest.importorskip("tifffile")
 
 from usbb.data.process import bundle_key, prepare
+from usbb.data.schema import write_store
 from usbb.data.synthetic import synthetic_store
 from usbb.io import check_file, read_input
 
@@ -31,9 +32,7 @@ def first_patch(bundle):
 
 @pytest.fixture(scope="module")
 def store(tmp_path_factory):
-    path = tmp_path_factory.mktemp("stores") / "synthetic_a.zarr"
-    synthetic_store().write(path)
-    return path
+    return synthetic_store(tmp_path_factory.mktemp("stores") / "synthetic_a").folder
 
 
 def test_split_by_patient_separates_train_and_test(store, tmp_path):
@@ -61,8 +60,8 @@ def test_cell_units_carry_raw_intensities(store, tmp_path):
 
 def test_patch_is_the_image_centred_on_the_unit(store, tmp_path):
     _, test = prepare([store], card(he=HE), "spot", None, tmp_path)
-    image = synthetic_store().images["he"].values  # spot00 is at (40, 40) µm, 1 µm per pixel
-    np.testing.assert_array_equal(first_patch(test), np.moveaxis(image[:, 24:56, 24:56], 0, -1))
+    image = tifffile.imread(store / "he.tif")  # spot00 is at (40, 40) µm, 1 µm per pixel
+    np.testing.assert_array_equal(first_patch(test), image[24:56, 24:56])
     assert checked(test).modalities["he"].uns["patch"] == {"um_per_px": 1.0, "size_px": 32}
 
 
@@ -81,3 +80,30 @@ def test_bundle_folder_is_named_by_its_content(store, tmp_path):
 def test_image_coarser_than_the_card_is_refused(store, tmp_path):
     with pytest.raises(ValueError, match="upsampling"):
         prepare([store], card(he=dict(HE, um_per_px=0.5)), "spot", None, tmp_path)
+
+
+def test_value_scale_the_card_does_not_ask_for_is_refused(store, tmp_path):
+    counts = {"kind": "matrix", "value_scale": "raw_counts"}
+    with pytest.raises(ValueError, match="protein holds raw_intensity but the card asks for raw_c"):
+        prepare([store], card(protein=counts), "cell", None, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "split, message",
+    [
+        ({"by": "patient", "test": ["synthetic_a_p2"]}, "'patient' is not an obs column"),
+        ({"by": "patient_id", "test": ["synthetic_a_p2", "nobody"]}, "match no unit"),
+    ],
+)
+def test_split_that_cannot_be_applied_is_refused_with_its_reason(store, tmp_path, split, message):
+    with pytest.raises(ValueError, match=message):
+        prepare([store], card(rna=RNA), "spot", split, tmp_path)
+
+
+def test_every_id_column_reaches_the_bundle(tmp_path):
+    synthetic = synthetic_store(tmp_path / "synthetic_a")
+    for name in ("spot_rna", "spot_protein"):
+        synthetic.tables[name].obs["core_id"] = "core1"
+    write_store(synthetic.folder, synthetic.info, synthetic.tables)
+    _, test = prepare([synthetic.folder], card(rna=RNA), "spot", None, tmp_path)
+    assert set(checked(test).obs["core_id"]) == {"core1"}

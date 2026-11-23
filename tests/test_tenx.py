@@ -3,13 +3,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("spatialdata")
+tifffile = pytest.importorskip("tifffile")
 
-import tifffile
 from PIL import Image
 from scipy.spatial import cKDTree
 
-from usbb.data.schema import um_per_px, validate
+from usbb.data.schema import validate
 from usbb.data.tenx import read_tenx_cytassist
 
 RAW = Path(__file__).resolve().parents[1] / "data" / "raw" / "tenx_tonsil_cytassist_gex_protein"
@@ -21,8 +20,8 @@ pytestmark = [
 
 
 @pytest.fixture(scope="module")
-def tonsil():
-    return read_tenx_cytassist(RAW, "tonsil", HIRES)
+def tonsil(tmp_path_factory):
+    return read_tenx_cytassist(RAW, "tonsil", HIRES, tmp_path_factory.mktemp("tenx") / "tonsil")
 
 
 def as_tiff(folder, um):
@@ -39,13 +38,12 @@ def test_tonsil_store_is_valid(tonsil):
 
 def test_png_pixel_size_comes_from_the_spot_lattice(tonsil):
     # 100 µm over a 365.9 px full-resolution pitch, divided by tissue_hires_scalef 0.0511
-    assert um_per_px(tonsil.images["he"])[0] == pytest.approx(5.347, rel=0.002)
+    assert tonsil.info["he"]["um_per_px"] == pytest.approx(5.347, rel=0.002)
 
 
-def test_spots_are_55_um_circles_100_um_apart(tonsil):
+def test_spots_are_100_um_apart(tonsil):
     xy = tonsil.tables["spot_rna"].obsm["spatial"]
     assert np.median(cKDTree(xy).query(xy, k=2)[0][:, 1]) == pytest.approx(100, rel=0.01)
-    assert np.allclose(tonsil.shapes["spots"].radius, 27.5)
 
 
 def test_feature_types_are_split_and_isotype_controls_flagged(tonsil):
@@ -56,10 +54,10 @@ def test_feature_types_are_split_and_isotype_controls_flagged(tonsil):
 
 
 def test_recorded_pixel_size_is_used_when_it_agrees_with_the_lattice(tmp_path):
-    sdata = read_tenx_cytassist(RAW, "tonsil", as_tiff(tmp_path, 5.40))
-    assert um_per_px(sdata.images["he"])[0] == pytest.approx(5.40)
+    store = read_tenx_cytassist(RAW, "tonsil", as_tiff(tmp_path, 5.40), tmp_path / "store")
+    assert store.info["he"]["um_per_px"] == pytest.approx(5.40)
 
 
 def test_recorded_pixel_size_far_from_the_lattice_fails(tmp_path):
     with pytest.raises(ValueError, match="spot lattice"):
-        read_tenx_cytassist(RAW, "tonsil", as_tiff(tmp_path, 6.0))
+        read_tenx_cytassist(RAW, "tonsil", as_tiff(tmp_path, 6.0), tmp_path / "store")
