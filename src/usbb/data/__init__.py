@@ -1,1 +1,1 @@
-"""SpatialData stores and the data processor; the only package that imports spatialdata."""
+"""Store folders and the data processor; the only package that needs scipy, tifffile and PIL."""
