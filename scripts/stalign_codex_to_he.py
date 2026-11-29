@@ -1,29 +1,18 @@
-"""Refine a CODEX → H&E placement with STalign (LDDMM: affine + diffeomorphism) and warp cells.
+"""CODEX → H&E with STalign (LDDMM), from the 204° placement; warps cell centroids.
 
-Runs in its own conda env (STalign needs torch, kept out of the team env):
-
+Own env:
     conda create -n stalign -c conda-forge python=3.11 pip
     conda run -n stalign pip install \\
         "git+https://github.com/JEFworks-Lab/STalign.git@8a84bf1facc5173f7155400867a09c302125904e" \\
         scikit-image tifffile scipy
-    conda run -n stalign python scripts/stalign_codex_to_he.py --work outputs/valis_mar21 \\
-        --um-per-px 3.278 --source dapi --target rgb
 
-Expects in --work (written by the Causer EDA notebook, VALIS section):
-    he.png                RGB H&E crop of piece 2 (target)
-    dapi_init204.tif      CODEX DAPI already placed in the he.png frame by the 204° outline fit
-    cells_init204_px.csv  columns x, y: CODEX cell centroids in he.png pixels, same placement
-
-The fit starts from that placement (STalign's rotation pre-fit is switched off).
-
-Writes to --work:
-    warped_cells_stalign_<source>_<target>_a<a>.csv   x, y of the cells in he.png pixels
-    stalign_<source>_<target>_a<a>.json               fitted affine + settings
+Reads the H&E crop, 204°-placed DAPI and cells from --work (see --moving / --cells).
+Writes warped cells (he.png px) and a JSON summary to --work.
 """
 
 import os
 
-# Headless; also overrides a notebook kernel's inline backend inherited via MPLBACKEND
+# Headless (overrides an inherited inline backend)
 os.environ["MPLBACKEND"] = "Agg"
 
 import argparse
@@ -54,12 +43,10 @@ def main():
         "--sigmaM",
         type=float,
         default=None,
-        help="matching noise; default = std of the target (STalign's default 1.0 barely moves "
-        "0-1 normalised images)",
+        help="matching noise; default = target std (STalign's 1.0 barely moves)",
     )
     ap.add_argument("--diffeo-start", type=int, default=200, help="affine-only iterations first")
-    # STalign's automatic step sizes came out ~1e-12 (linear) / 2e-5 µm (translation) here, so
-    # nothing moved; give explicit steps (affine steps are then damped per-parameter)
+    # Automatic step sizes don't move here; set them explicitly
     ap.add_argument("--epL", type=float, default=None)
     ap.add_argument("--epT", type=float, default=None)
     ap.add_argument("--epV", type=float, default=None)
@@ -73,7 +60,7 @@ def main():
     cells_px = pd.read_csv(work / args.cells)[["x", "y"]].to_numpy(float)
     dx = args.um_per_px * args.down  # µm per downsampled pixel
 
-    # Coordinates in µm, (rows, cols) as STalign expects, centred on the crop centre
+    # µm, (rows, cols), centred on the crop
     centre = np.array(he.shape[:2]) * args.um_per_px / 2
 
     def grid(shape):  # pixel-centre coordinates of a downsampled image
@@ -125,7 +112,7 @@ def main():
     )
     A, v, xv = out["A"], out["v"], out["xv"]
 
-    # Cells: (x, y) px → centred (row, col) µm, warp source → target, back to (x, y) px
+    # Cells: px → centred µm (row, col), warp, back to px (x, y)
     pts_rc_um = np.c_[cells_px[:, 1], cells_px[:, 0]] * args.um_per_px - centre
     warped = STalign.transform_points_source_to_target(xv, v, A, pts_rc_um).numpy()
     warped_xy_px = (warped + centre)[:, ::-1] / args.um_per_px

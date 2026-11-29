@@ -1,25 +1,16 @@
-"""Register a CODEX DAPI image onto an H&E image with VALIS and warp CODEX cell centroids.
+"""CODEX DAPI → H&E with VALIS; warps cell centroids.
 
-Runs in its own conda env (VALIS needs libvips/pyvips/torch, kept out of the team env):
-
+Own env:
     conda create -n valis -c conda-forge python=3.11 libvips pyvips openjdk=17
     conda run -n valis pip install valis-wsi
-    conda run -n valis python scripts/valis_codex_to_he.py --work outputs/valis_mar21
 
-Expects in --work (written by the Causer EDA notebook):
-    he.png         RGB H&E crop (fixed / reference image)
-    dapi.tif       single-channel CODEX DAPI (moving image; --moving to override)
-    cells_px.csv   columns x, y: CODEX cell centroids in moving-image pixels (--cells)
-
-Writes to --work:
-    warped_cells.csv  x_rigid, y_rigid, x_nonrigid, y_nonrigid in he.png pixel coordinates
-    summary.json      VALIS summary + affine fit (rotation, scale, reflection) of the rigid map
-    valis/            VALIS output (overlap thumbnails in valis/<name>/overlaps/)
+Inputs in --work: he.png, dapi.tif (--moving), cells_px.csv (--cells, moving px).
+Outputs: warped_cells.csv (rigid + non-rigid, he.png px), summary.json, valis/
 """
 
 import os
 
-# Headless; also overrides a notebook kernel's inline backend inherited via MPLBACKEND
+# Headless (overrides an inherited inline backend)
 os.environ["MPLBACKEND"] = "Agg"
 
 import argparse
@@ -32,11 +23,7 @@ from valis import preprocessing, registration
 
 
 def describe_rigid(src, dst):
-    """Summarise a point mapping as rotation/scale/reflection via a least-squares affine fit.
-
-    Reflection is read as an x-mirror applied before rotation (the notebook's rot_flip
-    convention). Plain lstsq: skimage's estimate() on ~50k points was SIGKILLed in testing.
-    """
+    """Rotation/scale/reflection of a point mapping (lstsq affine; x-mirror before rotation)."""
     X = np.c_[src, np.ones(len(src))]
     coef = np.linalg.lstsq(X, dst, rcond=None)[0]
     A = coef[:2].T
@@ -113,8 +100,7 @@ def main():
     }
     (work / f"summary{args.tag}.json").write_text(json.dumps(out, indent=2))
     print(json.dumps(out["rigid_fit"], indent=2))
-    # No kill_jvm(): no BioFormats JVM is started for png/tif inputs, and calling it
-    # SIGKILLed the process in testing.
+    # No kill_jvm(): not started for png/tif, and calling it SIGKILLs the process
 
 
 if __name__ == "__main__":
