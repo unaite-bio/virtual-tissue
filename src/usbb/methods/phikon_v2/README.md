@@ -20,9 +20,10 @@ H&E patches of 224 px at 0.5 µm/px (20x), uint8 RGB, centred on spots or pseudo
 - Badoual's H&E is stained after PhenoCycler cycling and may look unlike routine H&E (proposal §3.1).
 
 ## Why the code looks like this
-- `PatchEncoder` does the batching, device, eval mode and freeze check, so `method.py` holds only `load` and `embed`.
+- `PatchEncoder` does the batching, device, eval mode, normalisation and freeze check, so `method.py` holds only `load` and `embed`.
+- Mean and std are in `card.yaml`, required for every image input and without default: `PatchEncoder` applies them and `embed` receives ready pixels. An encoder trained with other stats only changes its card.
 - `Dinov2Model` from transformers, never remote code: what runs is the code locked in the `torch` environment.
-- Our own scaling and ImageNet normalisation instead of the official processor, which would silently resize a patch of the wrong size; the runner refuses such a bundle before `load`. On 224 px patches the processor's resize and crop do nothing, so both give the same pixels.
+- Our own scaling and normalisation (ImageNet stats) instead of the official processor, which would silently resize a patch of the wrong size; the runner refuses such a bundle before `load`. On 224 px patches the processor's resize and crop do nothing, so both give the same pixels.
 - Weights pinned by revision and sha256, fetched before the job and read from `--model`; a job never downloads.
 - fp32, the dtype of the checkpoint and of the model card's example, so outputs do not depend on mixed precision.
 - The CLS token after the final layer norm, as in the model card's feature extraction example.

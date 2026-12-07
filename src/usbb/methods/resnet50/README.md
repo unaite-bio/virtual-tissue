@@ -19,7 +19,7 @@ The same patches as Phikon-v2: 224 px at 0.5 µm/px, centred on spots or pseudos
 - timm builds `resnet50` by name and `load_state_dict` reads the pinned file strictly, so a wrong or partial file fails instead of leaving random weights.
 - `reset_classifier(0)` drops the 1000 ImageNet classes; the forward pass then returns the pooled features.
 - No resize to 256 px and centre crop, unlike timm's eval transform (`crop_pct` 0.875): the patch already has the tissue extent we want, and the crop would cut its border.
-- ImageNet mean and std, the values in the model's config at the pinned revision.
+- ImageNet mean and std, the values in the model's config at the pinned revision. They sit in `card.yaml`, and `PatchEncoder` applies them before `embed`.
 - `PatchEncoder` sets eval mode, which matters here: BatchNorm in train mode would update its running statistics, and the freeze check covers them too.
 
 ## Done when
