@@ -13,6 +13,7 @@ transformers = pytest.importorskip("transformers")
 from usbb.card import card_by_id
 from usbb.io import write_h5ad
 from usbb.methods.phikon_v2.method import PhikonV2
+from usbb.patch_encoder import normalise
 from usbb.run import run_method
 
 PATCHES = np.random.default_rng(0).integers(0, 256, (5, 224, 224, 3), dtype=np.uint8)
@@ -73,6 +74,11 @@ def test_changing_a_weight_during_embed_fails_the_freeze_check(tiny_model, tmp_p
     monkeypatch.setattr(PhikonV2, "embed", drifting)
     with pytest.raises(RuntimeError, match="frozen"):
         embeddings(write_bundle(tmp_path / "bundle"), tmp_path / "run", tiny_model)
+
+
+def test_normalise_refuses_patches_that_are_not_uint8():
+    with pytest.raises(TypeError, match="uint8"):
+        normalise(torch.zeros(1, 3, 4, 4), [0.5] * 3, [0.5] * 3)
 
 
 @pytest.mark.slow

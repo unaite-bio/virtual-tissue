@@ -7,7 +7,7 @@ from pathlib import Path
 import timm
 from safetensors.torch import load_file
 
-from usbb.patch_encoder import IMAGENET_MEAN, IMAGENET_STD, PatchEncoder, normalise
+from usbb.patch_encoder import PatchEncoder
 
 
 class ResNet50(PatchEncoder):
@@ -16,5 +16,5 @@ class ResNet50(PatchEncoder):
         self.model.load_state_dict(load_file(Path(self.model_dir) / "model.safetensors"))
         self.model.reset_classifier(0)  # forward then returns the pooled features, not 1000 classes
 
-    def embed(self, patches):
-        return self.model(normalise(patches, IMAGENET_MEAN, IMAGENET_STD))
+    def embed(self, pixels):
+        return self.model(pixels)

@@ -78,6 +78,27 @@ def test_image_input_needs_its_patch_geometry(tmp_path):
         load_card(path)
 
 
+IMAGE = {"kind": "image", "um_per_px": 0.5, "patch_px": 224, "mean": [0.5] * 3, "std": [0.5] * 3}
+
+
+def test_image_input_declares_mean_and_std(tmp_path):
+    outputs = [{"latent": "z", "informed_by": ["he"]}]
+    card = load_card(write_card(tmp_path, inputs={"he": IMAGE}, outputs=outputs))
+    assert card.inputs["he"]["std"] == [0.5] * 3
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"mean": None}, {"std": None}, {"std": [0.5] * 2}, {"std": [0.5, 0.5, 0.0]}, {"mean": "0.5"}],
+)
+def test_image_input_refuses_missing_or_bad_mean_and_std(tmp_path, change):
+    image = {key: value for key, value in dict(IMAGE, **change).items() if value is not None}
+    outputs = [{"latent": "z", "informed_by": ["he"]}]
+    path = write_card(tmp_path, inputs={"he": image}, outputs=outputs)
+    with pytest.raises(CardError, match="inputs must map"):
+        load_card(path)
+
+
 def test_informed_by_must_name_inputs_of_the_card(tmp_path):
     path = write_card(tmp_path, outputs=[{"latent": "z", "informed_by": ["protein"]}])
     with pytest.raises(CardError, match="informed_by of z"):

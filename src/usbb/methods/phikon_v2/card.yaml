@@ -13,7 +13,12 @@ control: false
 fit_mode: frozen
 units: [spot, pseudospot]
 inputs:
-  he: {kind: image, um_per_px: 0.5, patch_px: 224}
+  he:
+    kind: image
+    um_per_px: 0.5
+    patch_px: 224
+    mean: [0.485, 0.456, 0.406]  # ImageNet, as in the model's preprocessing config
+    std: [0.229, 0.224, 0.225]
 outputs:
   - {latent: cls, informed_by: [he]}
 parameters: {}
