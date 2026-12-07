@@ -1,0 +1,267 @@
+# Cross-modal concordance spec: Causer et al. 2023, S01 MAR21 piece 2
+#
+# Three-edge validation of the CODEX -> Visium registration:
+#   edge 1  Visium deconvolution  <->  H&E pathologist labels   (same section; registration-free control)
+#   edge 2  Visium deconvolution  <->  CODEX cell types         (adjacent sections; PRIMARY alignment test)
+#   edge 3  CODEX cell types      <->  H&E pathologist labels   (adjacent sections; labels were used to
+#                                                               select the registration, so pass = necessary only)
+#
+# STATUS: FROZEN. v0.1 frozen 2026-12-07 before any scoring; v0.2 2026-12-07 after edge 1 was scored
+# (changes listed under decisions, marked v0.2). Edges 2 and 3 and the landmark were not scored before v0.2.
+# After freezing, any change is a new version and must be reported as such.
+
+spec_version: 0.2
+status: frozen           # draft | frozen
+frozen_at: 2026-12-07
+frozen_git: null         # v0.2 is the first committed version: use the commit that adds this file
+frame: causer2023_S01_MAR21_piece2
+store: data/aligned_files/causer2023_store/S01_MAR21_piece2
+
+rules:
+  - Each modality is typed using only its own data. No threshold, model or mapping may be chosen by
+    looking at cross-modal agreement.
+  - CODEX gates are set from protein-only fits (codex_marker_qc.py primary tier). Deconvolution uses the
+    method's default model and parameters listed below.
+  - The compartment mapping, metrics, null and pass criteria below are fixed before scoring.
+  - Exploratory outputs (marked report_only) never enter pass/fail.
+
+# ---------------------------------------------------------------------------------------------------
+spots:
+  set: all spots in spot_rna.h5ad (piece 2, >= 1 CODEX cell; n = 789)
+  same_set_for_all_edges: true
+  label_source: spot_rna.obs['pathologist_annotation'] (drawn on the Visium section's own H&E)
+  label_counts: {Epithelium: 330, Invasive carcinoma: 191, Stroma: 109, "Debris, blood": 59,
+                 Lymphocytes: 53, Vessels: 32, Necrosis: 15}
+
+# ---------------------------------------------------------------------------------------------------
+# Shared vocabulary. Every edge is scored per compartment, then macro-averaged over the compartments
+# listed for that edge under `gating_compartments`.
+compartments:
+  tumour_epithelium:
+    labels: [Invasive carcinoma, Epithelium]
+    codex: PanCK+
+    deconvolution: [Malignant, Unidentifiable] # decided 2026-12-02: SpaCET has no normal squamous
+                                               # epithelium class, so normal mucosa is expected to fall
+                                               # into Malignant or Unidentifiable
+  lymphoid:
+    labels: [Lymphocytes]
+    codex: PanCK- CD68- CD45+
+    deconvolution: [T CD4, T CD8, NK, B cell, Plasma]
+  myeloid:
+    labels: null                               # no pathologist class
+    codex: PanCK- CD68+
+    deconvolution: [Macrophage, cDC, pDC, Mast, Neutrophil]
+  stroma_other:
+    labels: [Stroma, Vessels]
+    codex: unassigned (PanCK- CD68- CD45-)     # negatively defined: no stromal/endothelial marker on panel
+    deconvolution: [CAF, Endothelial]
+  unmapped_labels: ["Debris, blood", Necrosis] # excluded from label-based scoring (not one compartment)
+
+# ---------------------------------------------------------------------------------------------------
+codex_typing:
+  input: cell_protein.h5ad, X = per-cell mean intensity, log1p
+  markers_used: [PANCK, CD68, CD45, KI67]      # primary tier; CD107a QC only; CD20/CD45RO never used
+  threshold_rule: >-
+    per marker, 2-component Gaussian mixture on log1p intensity over all 53,697 cells; threshold = point
+    between the two means where posterior of the high component = 0.5
+  hierarchy: [PanCK+ -> tumour_epithelium, CD68+ -> myeloid, CD45+ -> lymphoid, else -> stroma_other]
+  hierarchy_reason: >-
+    segmentation rings overlap neighbours in dense tissue, so lineage double-positives are expected;
+    PanCK first because it is the cleanest channel (bimodal, cytoplasmic, untiled)
+  proliferation_flag: KI67+ within tumour_epithelium (report_only)
+  spot_fraction: >-
+    Gaussian-weighted fraction of each type among the 20 nearest cells (sigma 27.5 um, cut-off 82.5 um),
+    shrunk to the slide-wide fraction with weight of one cell (alignment_scoring.kernel_panck, generalised)
+  exploratory_types: {T_cell: CD3e+ within lymphoid, report_only: true}
+
+deconvolution:
+  primary:
+    method: SpaCET
+    model: cancerType = "HNSC", default parameters, deconvolution + malignant (CNA-based)
+    input: spot_rna.h5ad raw counts, all 789 spots
+    record: [R version, SpaCET version, run date]
+    installed: >-
+      virtual-tissue env: R 4.5.3 (conda-forge), SpaCET 1.4.0 (GitHub data2intelligence/SpaCET @ eed9666a),
+      MUDAN 0.1.0 (GitHub JEFworks/MUDAN @ 3636ed2f), limma 3.68.5, UCell 2.14.0, BiRewire 3.41.0
+  fallback:                                    # only if SpaCET cannot run; decided before seeing results
+    method: cell2location
+    reference: >-
+      Choi et al. 2023 Nat Commun 14:1055 (doi:10.1038/s41467-023-36691-x), GEO GSE181919, all cells,
+      metadata column cell.type. Same reference and labels as Causer et al.'s own deconvolution
+      (HeadAndNeck_DeepCaseStudy Complete_analysis_script.Rmd, RCTD chunk). Its cell types: B_Plasma.cells,
+      Dendritic.cells, Endothelial.cells, Epithelial.cells, Fibroblasts, Macrophages, Malignant.cells,
+      Mast.cells, Myocytes, T.cells (includes a non-malignant epithelial class). Puram et al. 2017 (GSE103322)
+      only if GSE181919 is unobtainable.
+    compartment_mapping:
+      tumour_epithelium: [Malignant.cells, Epithelial.cells]
+      lymphoid: [T.cells, B_Plasma.cells]
+      myeloid: [Macrophages, Dendritic.cells, Mast.cells]
+      stroma_other: [Fibroblasts, Endothelial.cells, Myocytes]
+    model: default hyperparameters, N_cells_per_location = 19 (median CODEX cells within 27.5 um)
+    installed: >-
+      virtual-tissue env: cell2location 0.1.5, scvi-tools 1.4.2, pyro-ppl 1.9.1 (pinned: 1.9.2 removed
+      deep_getattr, which cell2location 0.1.5 imports), pytorch 2.15.0 (conda-forge build; the pip wheel
+      bundles a second libomp that aborts on import)
+  output: per-spot fractions, collapsed to compartments by the mapping above
+
+# ---------------------------------------------------------------------------------------------------
+metrics:
+  label_vs_fraction: >-
+    one-vs-rest Somers' D = 2*AUC - 1 per compartment: spots whose label maps to the compartment vs all
+    other mapped-label spots, scored by the continuous fraction. Somers' D puts AUC on the same -1..1
+    rank-correlation scale as Spearman.
+  fraction_vs_fraction: Spearman rho per compartment across the spot set
+  macro: unweighted mean over gating_compartments
+  ceiling: >-
+    split-half reliability per modality (CODEX: random halves of cells per spot; deconvolution: run on two
+    binomially thinned count matrices), Spearman-Brown corrected; ceiling = sqrt(rel_a * rel_b).
+    Reported alongside each score (report_only).
+
+edges:
+  edge1_visium_vs_labels:
+    pair: [deconvolution, labels]
+    registration_dependent: false
+    metric: label_vs_fraction
+    gating_compartments: [tumour_epithelium, lymphoid, stroma_other]
+    report_only:
+      - "malignant vs normal epithelium: Somers' D of deconvolution Malignant fraction, Invasive carcinoma vs Epithelium"
+      - gene_programme_scores (below), same metric and compartments; method-free check of the RNA side
+    gene_programme_scores:
+      score: >-
+        scanpy.tl.score_genes on log1p CP10k of spot_rna.h5ad, defaults (ctrl_size 50, n_bins 25),
+        random_state 0; genes absent from the panel are dropped (KRT6A, KRT17, SFN absent at freeze)
+      programmes:
+        tumour_epithelium: [KRT5, KRT14, TP63, S100A2, DSP]
+        lymphoid: [CD3D, CD3E, CD2, CD52, CORO1A, MS4A1, CD79A, IGKC, JCHAIN, MZB1]
+        stroma_other: [COL1A1, COL1A2, COL3A1, DCN, LUM, SPARC, PECAM1, VWF]
+        p_emt: [PDPN, LAMC2, LAMB3, LAMA3, TGFBI, MMP10, INHBA, PTHLH, ITGA5, TNC]  # Puram et al. 2017 leading-edge
+                                                                                 # programme (subset); report_only:
+                                                                                 # Invasive carcinoma vs Epithelium
+  edge2_visium_vs_codex:
+    pair: [deconvolution, codex]
+    registration_dependent: true
+    role: primary alignment validation
+    metric: fraction_vs_fraction
+    gating_compartments: [tumour_epithelium, lymphoid, myeloid]
+    report_only: [stroma_other, per-spot composition similarity map (1 - Jensen-Shannon divergence)]
+  edge3_codex_vs_labels:
+    pair: [codex, labels]
+    registration_dependent: true
+    role: necessary-not-sufficient (labels used for method selection)
+    metric: label_vs_fraction
+    gating_compartments: [tumour_epithelium, lymphoid]
+    report_only: [stroma_other]
+
+# ---------------------------------------------------------------------------------------------------
+null_model:
+  type: displacement
+  description: >-
+    recompute the edge after displacing one modality far enough to break correspondence while keeping each
+    modality's own spatial structure. Edges 2/3: move all CODEX cells. Edge 1: translate the label map on
+    the Visium lattice (assign each spot the label of the spot nearest to its displaced position).
+  distances_um: [500, 750, 1000]
+  directions: 16
+  n_null: 48
+  p_value: one-sided, (1 + #null >= observed) / (1 + n_null)     # minimum attainable p = 0.02
+  undefined_null: >-
+    v0.2: a displaced null whose score cannot be computed (a compartment left with no labelled spots)
+    counts as >= observed. Conservative; n undefined is reported.
+
+shift_curve:
+  edges: [edge2_visium_vs_codex, edge3_codex_vs_labels]
+  distances_um: [0, 25, 50, 75, 100, 150, 200]
+  directions: 16
+  peak_estimate: argmax of the macro score over the (direction, distance) grid, Gaussian-smoothed (sigma 25 um)
+  edge1_reference: >-
+    edge 1 shifted on the lattice (100, 200 um) gives the decay of a registration-free agreement for a
+    known offset; report_only
+  coverage: report fraction of spots with >= 3 cells within 27.5 um at each shift
+
+# ---------------------------------------------------------------------------------------------------
+pass_criteria:
+  P1_beats_null: every edge macro score > displacement null, p < 0.05
+  P2_peak_near_zero: edges 2 and 3 shift-curve peak within 50 um of zero shift
+  P3_min_effect:                                # judgement thresholds, accepted 2026-12-02
+    edge1: 0.30    # Somers' D (AUC 0.65)
+    edge2: 0.20    # Spearman
+    edge3: 0.30    # Somers' D
+  P3_basis: >-
+    No published anchor. Causer et al. 2023 report one cross-modal number: SPiCi (CODEX-derived spot
+    composition) vs pathologist annotation, accuracy 0.943 (Supplementary Fig. 7A). Not usable as a threshold:
+    it is categorical accuracy (driven by class balance, classes and spot set not stated in the main text),
+    computed after their own registration against the same label family, so it is an edge-3 analogue with
+    the same circularity. They also report that four of five RNA deconvolution methods (STdeconvolve, CARD,
+    Seurat label transfer, RCTD) were "relatively insensitive for detecting tumor infiltration cells", so the
+    lymphoid compartment of edges 1 and 2 is the most likely to fall short for non-alignment reasons.
+  overall: pass only if P1, P2 and P3 all hold; otherwise read the interpretation table
+  report_only:
+    - edge2 / edge1 ratio (both rank correlations, but different metrics; not a gate)
+    - per-compartment scores and ceilings
+
+interpretation:                                 # edge1, edge2, edge3
+  - {pattern: [pass, pass, pass], reading: aligned and biologically concordant}
+  - {pattern: [pass, fail, pass], reading: "not alignment: CODEX typing or RNA-protein biology"}
+  - {pattern: [pass, fail, fail], reading: alignment problem (both CODEX edges fail, RNA side sound)}
+  - {pattern: [fail, any, any],   reading: Visium side unreliable; edge 2 not interpretable}
+  - {pattern: [pass, pass, fail], reading: unexpected; check label mapping / CODEX lymphoid gate}
+
+# ---------------------------------------------------------------------------------------------------
+decisions:
+  - "2026-12-02: SpaCET Unidentifiable mapped to tumour_epithelium (normal mucosa has no SpaCET class)"
+  - "2026-12-02: P3 thresholds accepted as judgement values (no published anchor; see P3_basis)"
+  - "2026-12-02: CODEX double-positives resolved by the PanCK-first hierarchy (default; no ambiguous class)"
+  - "2026-12-07: edge-1 gene_programme_scores added (report_only), before any scoring; spec frozen"
+  - >-
+    2026-12-07 v0.2, after edge 1 was scored (scripts/score_edge1.py): 7/48 lattice nulls had no Lymphocytes
+    spots; rule set to count them as >= observed (null_model.undefined_null). Under it edge 1 fails P1
+    (p = 0.163; 0.024 if dropped). Chosen knowing the result; reported as such.
+  - "2026-12-07 v0.2: displacement null kept unchanged for edges 2 and 3; weakness recorded under known_risks"
+  - "2026-12-07 v0.2: landmark test added (report_only), before landmark data were examined"
+  - "2026-12-02: fallback reference switched from Puram 2017 to Choi 2023 / GSE181919 (the authors' own reference)"
+  - >-
+    2026-12-02: CODEX gating run with the draft rules (scripts/codex_gating.py): PanCK+ 64.2%, CD68+ 24.8%,
+    CD45+ 28.6%; types tumour_epithelium 64.2%, stroma_other 21.3%, myeloid 11.6%, lymphoid 2.9%.
+    Protein-only diagnostics, no RNA or labels read.
+
+known_risks:
+  - >-
+    v0.2: the displacement null is weak on this piece (about 2.1 mm tall): on edge 1 the best defined null
+    reached Somers' D 0.517 vs 0.571 observed. Edges 2 and 3 use the same null and may fail P1 for
+    reasons other than alignment.
+  - >-
+    CODEX lineage markers are not mutually exclusive at cell level: PanCK+CD45+ 16.5% of cells (18.4% if
+    independent), PanCK+CD68+ 13.2% (15.9%). PanCK-first assignment keeps immune calls cleaner but may put
+    nest-infiltrating immune cells in tumour_epithelium and leaves lymphoid small (2.9%, 1,562 cells).
+    CD68+CD45+ 19.8% vs 7.1% independent is expected (macrophages are CD45+).
+  - >-
+    Gating disagrees with the paper's Fig. 2e, where much of the inter-nest stroma is called memory CD4 T cells.
+    The authors' CODEX phenotyping code is not in their repository (only an export of Visium clusters to
+    Andrew_CODEX/S08_visium_cls.csv), so their marker rules cannot be checked. Their subtype names imply
+    CD45RO (memory), HLA-DR (activated) and KI67 (dividing), two of which this spec excludes or demotes.
+  - Mapping Unidentifiable to tumour_epithelium also captures any genuinely unassignable non-epithelial
+    signal, which may inflate tumour_epithelium in stroma/lymphoid spots.
+  - Keratin RNA spill-over into Lymphocytes/Stroma spots (mucosa keratin z +1.37 in Lymphocytes spots)
+    may inflate tumour_epithelium fractions there and depress edges 1 and 2.
+  - CODEX stroma_other is negatively defined; kept report_only on edges 2 and 3.
+  - Edge 3 reuses the selection labels; its pass is not independent evidence.
+  - P3 thresholds are judgement calls; no literature value applies directly to this design.
+
+landmark:                                       # v0.2, defined before any landmark data were examined
+  rationale: >-
+    region-scale check of gross placement (rotation/flip); Causer et al. Supp. Fig. 6 shows a
+    macrophage-rich region in piece 2 (from their registration, so used only as motivation)
+  rna_programme: [C1QA, C1QB, C1QC, CD163, APOE, MS4A7, LYZ, CD14, FCGR3A]  # scored as edge-1 programmes
+  codex: myeloid spot fraction (codex_typing.spot_fraction)
+  hotspot: Getis-Ord Gi* per modality on the spot set, 6 nearest spots, z > 1.96
+  metrics:
+    centroid_offset_um: distance between the two hotspots' centroids, 1000-spot-bootstrap 95% CI
+    overlap: Dice of the two hotspot spot sets
+    enrichment: Somers' D of CODEX myeloid fraction, RNA-hotspot spots vs the rest
+  null_test: null_model (displace CODEX), enrichment metric
+  shift_curve: as shift_curve, enrichment metric
+  role: report_only (no published threshold)
+
+outputs:
+  scores: data/aligned_files/causer2023_store/S01_MAR21_piece2_concordance.csv
+  shift_surface: data/aligned_files/causer2023_store/S01_MAR21_piece2_concordance_shift.csv
+  summary: appended to store.yaml under qc.concordance (spec_version, pass/fail per criterion)
