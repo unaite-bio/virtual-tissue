@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 620" width="1100" height="620" role="img" aria-labelledby="ttl desc">
   <title id="ttl">USBB codebase</title>
-  <desc id="desc">Top: tissue data, kept as one SpatialData store per registered coordinate frame, is turned into method inputs (step 1, prepare, code in usbb/data), a method runs on them (step 2, usbb run, using the method's folder with its card and code) and writes its output with a run record, and evaluation turns outputs into scores (step 3). usbb launch repeats steps 1 and 2 for every method listed in an experiment file. Bottom: which files live where and in which environment.</desc>
+  <desc id="desc">Top: tissue data, kept as one store (a folder of h5ad files) per registered coordinate frame, is turned into method inputs (step 1, prepare, code in usbb/data), a method runs on them (step 2, usbb run, using the method's folder with its card and code) and writes its output with a run record, and evaluation turns outputs into scores (step 3). usbb launch repeats steps 1 and 2 for every method listed in an experiment file. Bottom: which files live where and in which environment.</desc>
   <style>
     text { fill: #171A43; font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif; }
     .h  { font-size: 17px; font-weight: 700; letter-spacing: 0.04em; }
@@ -29,7 +29,7 @@
   <!-- what exists on disk -->
   <rect x="24" y="118" width="180" height="88" rx="10" fill="#FFFFFF" stroke="#171A43" stroke-width="2"/>
   <text class="t" x="38" y="144">Tissue data</text>
-  <text class="s" x="38" y="164">one SpatialData store</text>
+  <text class="s" x="38" y="164">one h5ad folder</text>
   <text class="g" x="38" y="181">per registered frame,</text>
   <text class="g" x="38" y="198">with annotations</text>
 
@@ -98,12 +98,12 @@
   <text class="g e" x="526" y="559">core env, Python 3.12</text>
 
   <rect x="24" y="578" width="516" height="32" rx="8" fill="#FFFFFF" stroke="#171A43" stroke-width="2"/>
-  <text class="m" x="38" y="599">envs/&lt;group&gt;/ conda-lock.yml</text>
-  <text class="g e" x="526" y="599">repo root, one per group</text>
+  <text class="m" x="38" y="599">envs/groups.yaml pixi.lock</text>
+  <text class="g e" x="526" y="599">one lock for all groups</text>
 
   <rect x="560" y="458" width="516" height="32" rx="8" fill="#FFFFFF" stroke="#171A43" stroke-width="2"/>
   <text class="m" x="574" y="479">data/ schema process pseudospots tenx</text>
-  <text class="g e" x="1062" y="479">core env, SpatialData</text>
+  <text class="g e" x="1062" y="479">core env</text>
 
   <rect x="560" y="498" width="516" height="32" rx="8" fill="#E9E7FF" stroke="#6E62FF" stroke-width="2"/>
   <text class="m" x="574" y="519">methods/&lt;id&gt;/ card.yaml method.py README.md</text>
@@ -114,6 +114,6 @@
   <text class="g e" x="1062" y="559">repo root, what to run</text>
 
   <rect x="560" y="578" width="516" height="32" rx="8" fill="#FFFFFF" stroke="#4B4F78" stroke-width="1.6" stroke-dasharray="5 4"/>
-  <text class="m" x="574" y="599">data/processed/&lt;dataset&gt;/&lt;store_id&gt;.zarr</text>
+  <text class="m" x="574" y="599">data/processed/&lt;dataset&gt;/&lt;store_id&gt;/</text>
   <text class="g e" x="1062" y="599">the stores, not in git</text>
 </svg>

@@ -8,7 +8,7 @@ USBB (Unaite Spatial Biology Benchmark) is the code that runs every method of ou
 
 ## How a run flows
 
-Tissue data is kept in **SpatialData stores, one per registered coordinate frame**. Each measurement (an H&E scan, a PhenoCycler image, Visium spots) comes with its own positions. Registration aligns them as closely as it can, so that the same point of tissue gets about the same coordinates, in µm, in every measurement. Alignment is never perfect: the remaining error is recorded in the store, and neighbouring sections never share the same cells. A store holds everything aligned into one such frame, with its annotations, and is read-only once written. In practice:
+Tissue data is kept in **stores, one per registered coordinate frame**, each a folder of h5ad files. Each measurement (an H&E scan, a PhenoCycler image, Visium spots) comes with its own positions. Registration aligns them as closely as it can, so that the same point of tissue gets about the same coordinates, in µm, in every measurement. Alignment is never perfect: the remaining error is recorded in the store, and neighbouring sections never share the same cells. A store holds everything aligned into one such frame, with its annotations, and is read-only once written. In practice:
 
 - One Visium section with its H&E, and its protein if measured on the same section: one store.
 - Two neighbouring sections, once one is registered onto the other (as for Causer's PhenoCycler section and its Visium and H&E section): one store, recorded as adjacent sections.
@@ -51,9 +51,9 @@ The work runs on the local machine or on a computing cluster.
 | `src/usbb/` card, method, io, run, cli | the core, imported in every method environment (Python 3.8+) |
 | `src/usbb/launch.py`, `executors.py`, `weights.py` | running experiment files, fetching pinned weights |
 | `src/usbb/data/` | data schema, validation, pseudospots, readers, step 1 |
-| `data/processed/<dataset>/<store_id>.zarr` | the stores, one per registered frame (not in git) |
+| `data/processed/<dataset>/<store_id>/` | the stores (h5ad tables, `he.tif`, `store.yaml`), one per registered frame (not in git) |
 | `src/usbb/methods/<id>/` | one folder per method: `card.yaml`, `method.py`, `README.md` (its guide), test |
-| `envs/<group>/` | one locked conda environment per group of compatible methods, with the reason for each |
+| `envs/groups.yaml` | one pixi environment per group of compatible methods (defined in `pyproject.toml`, locked in `pixi.lock`), with the reason for each |
 | `experiments/` | experiment files: what to run on which data |
 
 ## Adding a method
@@ -99,10 +99,10 @@ Methods with old dependencies (SpatialGlue pins Python 3.8) get their own enviro
 ## Decided and still open
 
 Decided on 23 November:
-- SpatialData stores, one per registered coordinate frame (defined above).
+- Stores as folders of h5ad files, one per registered coordinate frame (defined above).
 - h5ad files between steps.
 - Method side on Python 3.8+, core on Python 3.12.
-- One conda-lock environment per group of compatible methods.
+- One pixi environment per group of compatible methods, all locked in `pixi.lock`.
 - The Open Problems structure, without Open Problems tooling yet.
 
 Still open:
