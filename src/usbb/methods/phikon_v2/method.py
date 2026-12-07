@@ -5,13 +5,12 @@ from __future__ import annotations
 import torch
 from transformers import Dinov2Model
 
-from usbb.patch_encoder import IMAGENET_MEAN, IMAGENET_STD, PatchEncoder, normalise
+from usbb.patch_encoder import PatchEncoder
 
 
 class PhikonV2(PatchEncoder):
     def load(self):
         self.model = Dinov2Model.from_pretrained(self.model_dir, dtype=torch.float32)
 
-    def embed(self, patches):
-        pixels = normalise(patches, IMAGENET_MEAN, IMAGENET_STD)
+    def embed(self, pixels):
         return self.model(pixel_values=pixels).last_hidden_state[:, 0]  # CLS token
