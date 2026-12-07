@@ -39,7 +39,7 @@ The work runs on the local machine or on a computing cluster.
 ## Five ideas (see [wrappers.md](wrappers.md))
 
 - **Method card** (`card.yaml`): what a method takes and gives, its fit mode, its environment, its held-out status, and for pretrained models the pinned weights and their hash. Listing methods reads only the cards.
-- **Method** (`method.py`): `load`, `fit` and `transform`, plus `check` for extra refusals. Image encoders build on `PatchEncoder` and write only `embed(patches)`.
+- **Method** (`method.py`): `load`, `fit` and `transform`, plus `check` for extra refusals. Image encoders build on `PatchEncoder`, which normalises with the card's mean and std, and write only `embed(pixels)`.
 - **Fit modes**: *frozen* methods learn nothing; *fitted* methods learn on the training data only; *transductive* methods fit on the test data without labels, and every result says so.
 - **IDs, never row order**: every row of every file carries its unit ID (`<store_id>:<instance_id>`), so results from different methods join safely.
 - **Run key**: a hash of the method's code and card, its settings and seed, its input data, its weights and its environment. If any of them changes, the run is redone; otherwise it is reused.
@@ -59,7 +59,7 @@ The work runs on the local machine or on a computing cluster.
 ## Adding a method
 
 1. Take the method's issue on GitHub and read its guide in `src/usbb/methods/<id>/README.md`.
-2. Write `card.yaml`: inputs and outputs, fit mode, environment group; for a pretrained model, the pinned weights.
+2. Write `card.yaml`: inputs and outputs, fit mode, environment group; for a pretrained model, the pinned weights; for an image encoder, the patch size, µm per pixel, mean and std.
 3. Write `method.py`, starting from the closest example in the table below.
 4. Reuse an environment group, or add one with the reason the method cannot share.
 5. Run its contract test: `pytest tests/test_contract.py -k <id>` (a method with pinned weights also has its own test in its folder).
@@ -67,7 +67,7 @@ The work runs on the local machine or on a computing cluster.
 
 | Kind of method | Examples from our list | What to write | Start from |
 |---|---|---|---|
-| Pretrained H&E encoder | UNI, Virchow2, CONCH, H-optimus | `load` and `embed(patches)`; pin the weights | `phikon_v2` |
+| Pretrained H&E encoder | UNI, Virchow2, CONCH, H-optimus | `load` and `embed(pixels)`; pin the weights; mean and std in the card | `phikon_v2` |
 | Pretrained RNA or protein encoder | scGPT, Geneformer, UCE, KRONOS2, VirTues | `load` and `transform`; pin the weights; map our genes or markers to the model's vocabulary | the first one written |
 | Baseline fitted on our data | highly variable genes + PCA, mean marker intensity, astir | `fit` and `transform`, no weights | `hvg_pca`, `mean_intensity` |
 | Fusion or integration | concatenation, SpatialGlue, MISO, MOFA+, COSIE | inputs are other methods' outputs or several modalities; often transductive | `concat` |
