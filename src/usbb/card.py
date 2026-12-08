@@ -22,7 +22,13 @@ CHOICES = {
 }
 UNIT_TYPES = ("spot", "pseudospot", "cell")
 VALUE_SCALES = ("raw_counts", "raw_intensity", "background_subtracted", "scaled", "arcsinh")
-INPUT_KEYS = {"matrix": {"value_scale"}, "image": {"um_per_px", "patch_px"}, "embedding": set()}
+# An image input also declares the per-channel mean and std its model was trained with.
+# They are required and have no default, so a card cannot leave them out.
+INPUT_KEYS = {
+    "matrix": {"value_scale"},
+    "image": {"um_per_px", "patch_px", "mean", "std"},
+    "embedding": set(),
+}
 WEIGHT_KEYS = {"repo", "revision", "files", "licence", "release_date"}
 RESOURCES = {
     "cpu": ("lowcpu", "midcpu", "highcpu"),
@@ -75,6 +81,19 @@ KEYS = [
 ]
 
 
+def _numbers(values) -> bool:
+    return (
+        isinstance(values, list)
+        and len(values) > 0
+        and all(isinstance(v, (int, float)) for v in values)
+    )
+
+
+def _stats_ok(mean, std) -> bool:
+    """One number per channel in each, std above zero."""
+    return _numbers(mean) and _numbers(std) and len(mean) == len(std) and min(std) > 0
+
+
 def _input_ok(spec) -> bool:
     kind = spec.get("kind") if isinstance(spec, dict) else None
     if (
@@ -92,6 +111,7 @@ def _input_ok(spec) -> bool:
             and size > 0
             and isinstance(um_per_px, (int, float))
             and um_per_px > 0
+            and _stats_ok(spec["mean"], spec["std"])
         )
     return True
 
@@ -161,7 +181,7 @@ def _problems(card, folder) -> list:
     if not card["inputs"] or not all(_input_ok(spec) for spec in card["inputs"].values()):
         problems.append(
             "inputs must map each modality to {kind: matrix, value_scale},"
-            " {kind: image, um_per_px, patch_px} or {kind: embedding}"
+            " {kind: image, um_per_px, patch_px, mean, std} or {kind: embedding}"
         )
     problems += _outputs_problems(card["outputs"], card["inputs"], card["control"])
     if not isinstance(card["references"].get("doi"), list):

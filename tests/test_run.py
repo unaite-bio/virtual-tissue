@@ -115,7 +115,7 @@ def test_card_refusals_come_before_load_and_all_at_once(register, test, tmp_path
         def load(self):
             raise AssertionError("loaded")
 
-    image = {"kind": "image", "um_per_px": 1.0, "patch_px": 16}
+    image = {"kind": "image", "um_per_px": 1.0, "patch_px": 16, "mean": [0.5] * 3, "std": [0.5] * 3}
     inputs = {
         "rna": {"kind": "matrix", "value_scale": "raw_intensity"},
         "he": image,
