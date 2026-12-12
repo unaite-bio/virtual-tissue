@@ -41,7 +41,7 @@ The work runs on the local machine or on a computing cluster.
 - **Method card** (`card.yaml`): what a method takes and gives, its fit mode, its environment, its held-out status, and for pretrained models the pinned weights and their hash. Listing methods reads only the cards.
 - **Method** (`method.py`): `load`, `fit` and `transform`, plus `check` for extra refusals. Image encoders build on `PatchEncoder`, which normalises with the card's mean and std, and write only `embed(pixels)`.
 - **Fit modes**: *frozen* methods learn nothing; *fitted* methods learn on the training data only; *transductive* methods fit on the test data without labels, and every result says so.
-- **IDs, never row order**: every row of every file carries its unit ID (`<store_id>:<instance_id>`), so results from different methods join safely.
+- **IDs, never row order**: every row of every file carries its unit ID (`<store_id>:<unit id>`), so results from different methods join safely.
 - **Run key**: a hash of the method's code and card, its settings and seed, its input data, its weights and its environment. If any of them changes, the run is redone; otherwise it is reused.
 
 ## Where things live

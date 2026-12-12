@@ -18,7 +18,7 @@ One object per method (encoder, translator, fuser, matcher) that can be **loaded
 - `fit`/`transform` plus a `transductive` flag, and any further flag the evidence justifies.
 - Per-method environments, grouped to keep their number low; runs are SLURM jobs on GPUs.
 - Config in Python + YAML. v0 is a thin vertical slice.
-- Data container (SpatialData / AnnData / own) not decided; settled together with the output format.
+- Data container not decided on 16 Nov; AnnData (h5ad files) was chosen on 1 Dec.
 
 ## Design [P]
 
@@ -36,7 +36,7 @@ One object per method (encoder, translator, fuser, matcher) that can be **loaded
 
 **Stores:** one store (a folder of h5ad tables, an H&E image and `store.yaml`) per registered coordinate frame, meaning everything aligned into one shared set of µm coordinates, as closely as registration allows (the residual error is recorded with each registration): one Visium section with its H&E (and same-section protein); two adjacent sections once one is registered onto the other; one TMA slide with all its cores. Measurements never aligned to each other go in separate stores. Every spot and cell records its section, sample, patient and, for TMAs, core, so splits do not depend on files.
 
-**Output:** `Embedding` = values + `unit_ids` + `unit_type` + `store_id` (per row) + `latent` + `informed_by` + run key, one file per run. A run can write several named latents on the same units (fused, shared, private, or a per-modality latent refined by the other modalities). `informed_by` lists the modalities that influenced a latent at inference, so evaluation can skip a probe target the latent has already seen. `unit_ids` has one entry per row of `values` (`<store_id>:<instance_id>`, with the Visium barcode, pseudospot ID or cell ID as instance); `unit_type` is one value per file (`spot`, `pseudospot` or `cell`). IDs travel with values; row order is never the link. Leading option: plain arrays + JSON sidecar at the boundary, converted to AnnData/SpatialData by the harness, because SpatialData 0.9.0 needs Python ≥ 3.12 while SpatialGlue pins `anndata==0.8.0` [N:data-format].
+**Output:** `Embedding` = values + `unit_ids` + `unit_type` + `store_id` (per row) + `latent` + `informed_by` + run key, one file per run. A run can write several named latents on the same units (fused, shared, private, or a per-modality latent refined by the other modalities). `informed_by` lists the modalities that influenced a latent at inference, so evaluation can skip a probe target the latent has already seen. `unit_ids` has one entry per row of `values` (`<store_id>:<unit id>`, with the Visium barcode, pseudospot ID or cell ID as unit id); `unit_type` is one value per file (`spot`, `pseudospot` or `cell`). IDs travel with values; row order is never the link. Method steps read and write h5ad files, because SpatialData 0.9.0 needs Python ≥ 3.12 while SpatialGlue pins `anndata==0.8.0`; a CI job checks that anndata 0.8 reads our files [N:data-format].
 
 **Identity and cache:** run key = hash(weights hash, revision, config, harmonisation spec, input unit set, `usbb` commit). A cache hit needs the key and a completion marker, never a path alone. `RUN.json` adds env lock hash, seed, hardware, wall time, failed units. One failed unit fails the run.
 
