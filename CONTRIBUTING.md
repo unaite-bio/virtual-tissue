@@ -28,7 +28,7 @@ The GPU encoders have their own environment (`pixi run -e torch ...`), on Linux 
 Direct pushes to `main` are blocked — all changes go through a PR.
 
 ## Adding a method
-- Read "Adding a method" in [USBB_Codebase_README.md](USBB_Codebase_README.md),
+- Read "Adding a method" in [USBB_Codebase_README.md](docs/USBB_Codebase_README.md),
   then find the method in the [methods index](src/usbb/methods/README.md).
 - Open a **Method** issue and work on a branch `feat/<method_id>`.
 - No guide yet? Copy the [guide template](src/usbb/methods/_template/README.md)

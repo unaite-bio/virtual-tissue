@@ -71,5 +71,5 @@ PHARAOH (proposal §4.1, Tier 2) is not listed: it is a registration tool, so it
 ## Adding a method
 
 1. Open a "Method" issue. If the method has no guide yet, copy [`_template/README.md`](_template/README.md) to `<method_id>/README.md` and fill it in.
-2. Follow "Adding a method" in [`USBB_Codebase_README.md`](../../../USBB_Codebase_README.md): card, method, environment group, contract test.
+2. Follow "Adding a method" in [`USBB_Codebase_README.md`](../../../docs/USBB_Codebase_README.md): card, method, environment group, contract test.
 3. Open the pull request, tick its "Adding a method" boxes, and update the method's row here.
