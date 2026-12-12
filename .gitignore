@@ -46,6 +46,7 @@ raw/
 # ------------------------------------------------------------
 # Environments, caches, run outputs
 # ------------------------------------------------------------
+.pixi/
 .venv/
 venv/
 env/
@@ -61,6 +62,10 @@ results/
 outputs/
 runs/
 logs/
+
+# Local launcher settings and executors, never committed
+/usbb.local.toml
+/local/
 
 # OS
 .DS_Store
