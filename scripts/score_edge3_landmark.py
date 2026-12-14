@@ -24,7 +24,7 @@ from sklearn.metrics import roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import SPOT_RADIUS_UM, kernel_panck
+from alignment_scoring import SPOT_RADIUS_UM, gi_star, kernel_panck, pval, ring, smoothed_peak
 
 SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
 spec = yaml.safe_load(SPEC.read_text())
@@ -61,14 +61,7 @@ sc.tl.score_genes(
 nbr = cKDTree(spots).query(spots, k=7)[1]  # self + 6 nearest spots
 
 
-def gi_star(v):
-    """Getis-Ord Gi* z with binary weights on self + 6 nearest spots."""
-    n, w = len(v), nbr.shape[1]
-    s = np.sqrt((v**2).mean() - v.mean() ** 2)
-    return (v[nbr].sum(1) - v.mean() * w) / (s * np.sqrt((n * w - w**2) / (n - 1)))
-
-
-rna_hot = gi_star(x.obs["mac"].to_numpy()) > 1.96
+rna_hot = gi_star(x.obs["mac"].to_numpy(), nbr) > 1.96
 assert rna_hot.sum() >= 10, "RNA macrophage hotspot too small to score"
 
 
@@ -81,7 +74,7 @@ def score(shift=(0.0, 0.0)):
     frac = {c: kernel_panck(moved, spots, v) for c, v in is_type.items()}
     out = {c: dD(frac[c][pool], comp_of[pool] == c) for c in GATE + REPORT}
     out["edge3_macro"] = np.mean([out[c] for c in GATE])
-    codex_hot = gi_star(frac["myeloid"]) > 1.96
+    codex_hot = gi_star(frac["myeloid"], nbr) > 1.96
     out["lm_enrichment"] = dD(frac["myeloid"], rna_hot)
     out["lm_dice"] = 2 * (codex_hot & rna_hot).sum() / max(codex_hot.sum() + rna_hot.sum(), 1)
     out["lm_codex_hot_n"] = int(codex_hot.sum())
@@ -94,11 +87,6 @@ def score(shift=(0.0, 0.0)):
     out["coverage"] = (n >= 3).mean()
     out["_codex_hot"] = codex_hot
     return out
-
-
-def ring(dists, k):
-    th = np.arange(k) * 2 * np.pi / k
-    return [(d, t, (d * np.cos(t), d * np.sin(t))) for d in dists for t in th]
 
 
 obs = score()
@@ -129,12 +117,6 @@ null = pd.DataFrame(
 )
 assert len(null) == nm["n_null"]
 
-
-def pval(col):  # NaN counted as >= observed (null_model.undefined_null)
-    v = null[col].to_numpy()
-    return (1 + np.sum(~(v < obs[col]))) / (1 + len(v))
-
-
 sc_ = spec["shift_curve"]
 surf = pd.DataFrame(
     [{"distance_um": 0, "direction_deg": 0.0, "dx": 0.0, "dy": 0.0, **obs}]
@@ -149,16 +131,11 @@ surf = pd.DataFrame(
         for d, t, s in ring([d for d in sc_["distances_um"] if d > 0], sc_["directions"])
     ]
 )
-v = surf[["dx", "dy"]].to_numpy()
-w = np.exp(-0.5 * (np.linalg.norm(v[:, None] - v[None], axis=2) / 25) ** 2)
-peaks = {}
-for col in ["edge3_macro", "lm_enrichment"]:
-    sm = w @ surf[col].to_numpy() / w.sum(1)
-    surf[col + "_smoothed"] = sm
-    peaks[col] = surf.iloc[int(np.argmax(sm))]
+peaks = {col: smoothed_peak(surf, col) for col in ["edge3_macro", "lm_enrichment"]}
 
 thr = spec["pass_criteria"]["P3_min_effect"]["edge3"]
-p3 = pval("edge3_macro")
+p3 = pval(obs["edge3_macro"], null["edge3_macro"])
+p_lm = pval(obs["lm_enrichment"], null["lm_enrichment"])
 pk = peaks["edge3_macro"]
 print(
     "edge 3 (Somers' D):",
@@ -176,7 +153,7 @@ print(
 )
 print(
     f"  enrichment D {obs['lm_enrichment']:.3f} (null median {null.lm_enrichment.median():.3f}, "
-    f"max {null.lm_enrichment.max():.3f}, p={pval('lm_enrichment'):.3f}); peak {pl.distance_um:.0f} um"
+    f"max {null.lm_enrichment.max():.3f}, p={p_lm:.3f}); peak {pl.distance_um:.0f} um"
 )
 print(
     f"  Dice {obs['lm_dice']:.3f}; centroid offset {obs['lm_offset_um']:.0f} um (95% CI {ci[0]:.0f}-{ci[1]:.0f})"
@@ -195,7 +172,7 @@ pd.Series(
     {
         **obs,
         "edge3_p": p3,
-        "lm_enrichment_p": pval("lm_enrichment"),
+        "lm_enrichment_p": p_lm,
         "lm_offset_ci_lo": ci[0],
         "lm_offset_ci_hi": ci[1],
         "rna_hot_n": int(rna_hot.sum()),

@@ -7,7 +7,7 @@ gene(s) encoding it (CP10k, summed over genes), over spots with >= 3 CODEX cells
   - specificity: rank of the matched protein among all 11 proteins for that gene set
   - alignment sensitivity: rho after shifting every CODEX cell by d um (mean of 8 directions)
 
-Usage: python scripts/rna_protein_concordance.py [store_dir]
+Usage: python scripts/method_selection/rna_protein_concordance.py [store_dir]
 """
 
 import sys
@@ -19,7 +19,7 @@ import pandas as pd
 from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 STORE = (
     Path(sys.argv[1])
     if len(sys.argv) > 1

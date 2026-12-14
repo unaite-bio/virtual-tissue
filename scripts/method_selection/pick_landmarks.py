@@ -1,6 +1,6 @@
 """Click matching landmarks on H&E (left) and 204°-placed DAPI (right) for registration TRE.
 
-    conda run -n virtual-tissue python scripts/pick_landmarks.py --work outputs/valis_mar21
+    conda run -n virtual-tissue python scripts/method_selection/pick_landmarks.py --work outputs/valis_mar21
 
 Click a structure on each side (vessels, gland corners, tears; not single nuclei). Aim for 15–25
 pairs across the piece. Keys: u undo, h haematoxylin view, +/- zoom, 0 reset, q save and quit.

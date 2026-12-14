@@ -14,12 +14,14 @@ fixed-set (``AUC_fixed``)
        slide-wide rate (uninformative) instead of being dropped.
     3. Coverage: fraction of the fixed spots with >= 3 cells within the spot radius, reported
        next to the AUC so a transform cannot lose spots silently.
+
+Also the shared pieces of the concordance scorers (score_edge*.py): the shift ring, the null
+p-value, the smoothed shift-curve peak and the Gi* hotspot score.
 """
 
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
-from sklearn.metrics import roc_auc_score
 
 SPOT_RADIUS_UM = 27.5
 CARCINOMA, LYMPHOCYTE = "Invasive carcinoma", "Lymphocytes"
@@ -36,8 +38,39 @@ def kernel_panck(xy_um, spots_um, pan_pos, k=20, sigma=SPOT_RADIUS_UM, prior_wei
     return ((w * pos).sum(1) + prior_weight * p0) / (w.sum(1) + prior_weight)
 
 
+def gi_star(v, nbr):
+    """Getis-Ord Gi* z per spot with binary weights on the rows of `nbr` (self + k nearest)."""
+    v = np.asarray(v, float)
+    n, w = len(v), nbr.shape[1]
+    s = np.sqrt((v**2).mean() - v.mean() ** 2)
+    return (v[nbr].sum(1) - v.mean() * w) / (s * np.sqrt((n * w - w**2) / (n - 1)))
+
+
+def ring(dists, k):
+    """(distance, angle, (dx, dy)) for k equally spaced directions at each distance, distance-major."""
+    th = np.arange(k) * 2 * np.pi / k
+    return [(d, t, (d * np.cos(t), d * np.sin(t))) for d in dists for t in th]
+
+
+def pval(observed, nulls):
+    """One-sided (1 + #null >= observed) / (1 + n); a NaN null counts as >= (spec undefined_null)."""
+    nulls = np.asarray(nulls, float)
+    return (1 + np.sum(~(nulls < observed))) / (1 + len(nulls))
+
+
+def smoothed_peak(surf, col, sigma=25.0):
+    """Add surf[col + "_smoothed"], Gaussian-smoothed over the (dx, dy) shift grid; return its peak row."""
+    v = surf[["dx", "dy"]].to_numpy()
+    w = np.exp(-0.5 * (np.linalg.norm(v[:, None] - v[None], axis=2) / sigma) ** 2)
+    surf[col + "_smoothed"] = w @ surf[col].to_numpy() / w.sum(1)
+    return surf.iloc[int(np.argmax(surf[col + "_smoothed"].to_numpy()))]
+
+
 def score_alignment(xy_um, spots_um, labels, pan_pos, hema_spot=None, min_cells=3):
     """Legacy and fixed-set AUCs for one placement of the CODEX cells (all in the same um frame)."""
+    # imported here so the helpers above load without sklearn (CI's environment has none)
+    from sklearn.metrics import roc_auc_score
+
     labels = np.asarray(labels)
     pan_pos = np.asarray(pan_pos, bool)
     hits = cKDTree(xy_um).query_ball_point(spots_um, r=SPOT_RADIUS_UM)

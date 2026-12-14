@@ -12,9 +12,10 @@ Coordinate convention (all files): obsm["spatial"] = registered (x, y) in microm
 origin at the centre of he.tif pixel (row 0, col 0); pixel (r, c) is at
 (c * pixel_size_um, r * pixel_size_um).
 
-Registered CODEX positions come from obsm["spatial_mar21_um"] of the aligned h5ad
-(SimpleITK affine + B-spline 4x4, notebooks/Christian_EDA/Christian_Causer_et_al_2023.ipynb).
-The registration QC is recomputed here and the build stops if it does not reproduce.
+Registered CODEX positions come from obsm["spatial_mar21_um"] of the aligned h5ad, written by
+scripts/register_codex.py (SimpleITK affine + B-spline 4x4), which this build runs first if the aligned
+h5ad or its saved transform is missing. The registration QC is recomputed here and the build stops if
+it does not reproduce.
 
 Usage: python scripts/build_causer_store.py
 """
@@ -22,6 +23,7 @@ Usage: python scripts/build_causer_store.py
 import hashlib
 import json
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -44,6 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data/Causer_et_al_2023"
 MAR = DATA / "Visium_S01_MAR21"
 ALIGNED = ROOT / "data/aligned_files/codex_alignment/codex_S01_mar21_aligned.h5ad"
+TRANSFORM = ALIGNED.with_name("codex_S01_mar21_transform.h5")
 OUT = ROOT / "data/aligned_files/causer2023_store/S01_MAR21_piece2"
 
 SPOT_RADIUS_UM = 27.5  # Visium spot = 55 µm diameter
@@ -169,7 +172,10 @@ he = he_full[Y0:Y1, X0:X1]
 origin_um = np.array([X0, Y0]) * um_per_hires  # store origin, in slide µm
 
 # ---------------------------------------------------------------- CODEX (aligned)
+if not (ALIGNED.exists() and TRANSFORM.exists()):
+    subprocess.run([sys.executable, str(ROOT / "scripts/register_codex.py")], check=True)
 codex = ad.read_h5ad(ALIGNED)
+transform_info = json.loads(TRANSFORM.with_suffix(".json").read_text())
 cell_slide_um = np.asarray(codex.obsm["spatial_mar21_um"], float)
 cell_native_um = np.asarray(codex.obsm["spatial"], float)
 
@@ -391,10 +397,16 @@ store = {
             "bspline": "LBFGSB, 100 it",
         },
         "cells_moved_by": "inverted displacement field",
-        "min_jacobian": 0.57,
-        "median_cell_move_um": 121,
-        "transform_saved": False,
-        "code": "notebooks/Christian_EDA/Christian_Causer_et_al_2023.ipynb (cells 60-70); method comparison in Christian_Causer_registration_comparison.ipynb",
+        "min_jacobian": transform_info["min_jacobian"],
+        "median_cell_move_um": transform_info["median_cell_move_um"],
+        "transform_saved": True,
+        "transform": {
+            "path": "data/aligned_files/codex_alignment/codex_S01_mar21_transform.h5",
+            "sha256": sha256(TRANSFORM),
+            "frame": "codex_S01_mar21_transform.json beside it (crop, initial placement, how cells move)",
+        },
+        "code": "scripts/register_codex.py (from notebooks/Christian_EDA/Christian_Causer_et_al_2023.ipynb "
+        "cells 60-70); method comparison in Christian_Causer_registration_comparison.ipynb",
         "alternatives_rejected": "VALIS (failed), STalign (unstable), ANTs SyN (AUC 0.84-0.90)",
         "paper_method": "Causer et al.: SimpleITK; CODEX DAPI downscaled, manually cropped and rotated (angle not "
         "reported); fixed = greyscale H&E; centred, affine then B-spline; mutual information. No code released.",
@@ -424,7 +436,6 @@ store = {
         ),
         "CODEX is a serial section: spot-level RNA-protein agreement is capped by real tissue differences.",
         "FFPE Visium probe panel: no mitochondrial genes.",
-        "Registration transform not saved; coordinates are the transformed cell centroids.",
         (
             "CD20 does not measure B cells in this sample: signal is nuclear and in PanCK+ tumour/epithelial cells "
             "(see protein_marker_qc). Do not use CD20 as a B-cell readout or as a benchmark prediction target."

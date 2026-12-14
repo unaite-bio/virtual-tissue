@@ -20,7 +20,7 @@ from scipy.stats import spearmanr
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import SPOT_RADIUS_UM, kernel_panck
+from alignment_scoring import SPOT_RADIUS_UM, kernel_panck, pval, ring, smoothed_peak
 
 SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
 spec = yaml.safe_load(SPEC.read_text())
@@ -56,19 +56,12 @@ def score(shift=(0.0, 0.0)):
     return rho
 
 
-def ring(dists, k):
-    th = np.arange(k) * 2 * np.pi / k
-    return [(d, t, (d * np.cos(t), d * np.sin(t))) for d in dists for t in th]
-
-
 obs = score()
 
 nm = spec["null_model"]
 nulls = np.array([score(s)["macro"] for _, _, s in ring(nm["distances_um"], nm["directions"])])
 assert len(nulls) == nm["n_null"]
-p = (1 + np.sum(~(nulls < obs["macro"]))) / (
-    1 + len(nulls)
-)  # NaN counted as >= observed (undefined_null)
+p = pval(obs["macro"], nulls)
 
 sc_ = spec["shift_curve"]
 grid = ring([d for d in sc_["distances_um"] if d > 0], sc_["directions"])
@@ -80,10 +73,7 @@ surf = pd.DataFrame(
     ]
 )
 # Gaussian-smoothed (sigma 25 um) macro over the shift grid, then argmax
-v = surf[["dx", "dy"]].to_numpy()
-w = np.exp(-0.5 * (np.linalg.norm(v[:, None] - v[None], axis=2) / 25) ** 2)
-surf["macro_smoothed"] = w @ surf["macro"].to_numpy() / w.sum(1)
-peak = surf.loc[surf["macro_smoothed"].idxmax()]
+peak = smoothed_peak(surf, "macro")
 
 thr = spec["pass_criteria"]["P3_min_effect"]["edge2"]
 P1, P2, P3 = p < 0.05, peak.distance_um <= 50, obs["macro"] >= thr

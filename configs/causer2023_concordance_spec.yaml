@@ -8,9 +8,10 @@
 #
 # STATUS: FROZEN. v0.1 frozen 2026-12-07 before any scoring; v0.2 2026-12-07 after edge 1 was scored
 # (changes listed under decisions, marked v0.2). Edges 2 and 3 and the landmark were not scored before v0.2.
+# v0.2.1 2026-12-14: outputs: corrected to the files the scripts write; record only, no scoring change.
 # After freezing, any change is a new version and must be reported as such.
 
-spec_version: 0.2
+spec_version: 0.2.1
 status: frozen           # draft | frozen
 frozen_at: 2026-12-07
 frozen_git: null         # v0.2 is the first committed version: use the commit that adds this file
@@ -217,6 +218,10 @@ decisions:
     (p = 0.163; 0.024 if dropped). Chosen knowing the result; reported as such.
   - "2026-12-07 v0.2: displacement null kept unchanged for edges 2 and 3; weakness recorded under known_risks"
   - "2026-12-07 v0.2: landmark test added (report_only), before landmark data were examined"
+  - >-
+    2026-12-14 v0.2.1, after all edges were scored: outputs: rewritten to the files score_edge1/2/3 write
+    (one CSV per edge, not one combined _concordance.csv); no script writes a store.yaml summary, so that
+    line now says so. Record of file locations only: no metric, null, threshold or scoring code changed.
   - "2026-12-02: fallback reference switched from Puram 2017 to Choi 2023 / GSE181919 (the authors' own reference)"
   - >-
     2026-12-02: CODEX gating run with the draft rules (scripts/codex_gating.py): PanCK+ 64.2%, CD68+ 24.8%,
@@ -261,7 +266,11 @@ landmark:                                       # v0.2, defined before any landm
   shift_curve: as shift_curve, enrichment metric
   role: report_only (no published threshold)
 
-outputs:
-  scores: data/aligned_files/causer2023_store/S01_MAR21_piece2_concordance.csv
-  shift_surface: data/aligned_files/causer2023_store/S01_MAR21_piece2_concordance_shift.csv
-  summary: appended to store.yaml under qc.concordance (spec_version, pass/fail per criterion)
+outputs:                                        # v0.2.1; all under data/aligned_files/causer2023_store/
+  edge1: S01_MAR21_piece2_edge1.csv                          # scripts/score_edge1.py
+  edge2: S01_MAR21_piece2_edge2.csv                          # scripts/score_edge2.py
+  edge2_shift_surface: S01_MAR21_piece2_edge2_shift.csv
+  edge3_landmark: S01_MAR21_piece2_edge3_landmark.csv        # scripts/score_edge3_landmark.py
+  edge3_landmark_shift_surface: S01_MAR21_piece2_edge3_landmark_shift.csv
+  landmark_hotspots: S01_MAR21_piece2_edge3_landmark_hotspots.csv
+  summary: not written; store.yaml carries no concordance result (v0.1 planned qc.concordance there)

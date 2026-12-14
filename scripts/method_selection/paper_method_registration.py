@@ -16,7 +16,7 @@ Variants (all deterministic: 1 thread, every pixel):
   grey_mask    greyscale, piece-2 crop + tissue mask, pyramid 4/2/1 both steps (comparison notebook)
   haem_mask    haematoxylin, crop + mask, 4/2/1 (the method used for the store)
 
-Usage: python scripts/paper_method_registration.py   (from repo root; ~5-10 min)
+Usage: python scripts/method_selection/paper_method_registration.py   (from repo root; ~5-10 min)
 """
 
 import json
@@ -29,7 +29,7 @@ import matplotlib
 matplotlib.use("Agg")
 from IPython.core.interactiveshell import InteractiveShell
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from alignment_scoring import CARCINOMA, LYMPHOCYTE, score_alignment
 

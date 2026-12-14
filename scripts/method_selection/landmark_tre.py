@@ -1,6 +1,6 @@
 """Landmark TRE (µm) for CODEX → H&E placements, from any method's warped-cell CSV.
 
-    python scripts/landmark_tre.py --work outputs/valis_mar21 \\
+    python scripts/method_selection/landmark_tre.py --work outputs/valis_mar21 \\
         --placement "ANTs=warped_cells_ants_dapi_SyN_mattes_fs6.csv" \\
         --placement "VALIS=warped_cells_init204.csv:x_nonrigid,y_nonrigid"
 

@@ -18,6 +18,9 @@ from scipy.spatial import cKDTree
 from sklearn.metrics import roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from alignment_scoring import pval, ring
+
 SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
 spec = yaml.safe_load(SPEC.read_text())
 assert spec["status"] == "frozen", "spec must be frozen before scoring"
@@ -55,10 +58,9 @@ def somers(score, labels):
     return {c: 2 * roc_auc_score(comp[m] == c, score[c].to_numpy()[m]) - 1 for c in GATE}
 
 
-def lattice_shift(d_um, theta):
+def lattice_shift(shift):
     """Label each spot with the label of the spot nearest its displaced position (spec null_model)."""
-    shift = d_um * np.array([np.cos(theta), np.sin(theta)])
-    return lab[cKDTree(xy).query(xy + shift)[1]]
+    return lab[cKDTree(xy).query(xy + np.asarray(shift))[1]]
 
 
 null = spec["null_model"]
@@ -66,19 +68,17 @@ rows = []
 for src, scores in [("SpaCET", spacet), ("programme", prog)]:
     obs = somers(scores, lab)
     obs_macro = np.mean(list(obs.values()))
-    nulls = [
-        np.mean(list(somers(scores, lattice_shift(d, t)).values()))
-        for d in null["distances_um"]
-        for t in np.arange(null["directions"]) * 2 * np.pi / null["directions"]
-    ]
+    nulls = np.array(
+        [
+            np.mean(list(somers(scores, lattice_shift(s)).values()))
+            for _, _, s in ring(null["distances_um"], null["directions"])
+        ]
+    )
     assert len(nulls) == null["n_null"]
     # spec gap: a shift can leave a compartment with no labelled spots (NaN); report both readings
-    nulls = np.array(nulls)
     ok = ~np.isnan(nulls)
-    p_drop = (1 + (nulls[ok] >= obs_macro).sum()) / (1 + ok.sum())
-    p = (1 + (nulls[ok] >= obs_macro).sum() + (~ok).sum()) / (
-        1 + len(nulls)
-    )  # NaN counted as exceeding
+    p_drop = pval(obs_macro, nulls[ok])
+    p = pval(obs_macro, nulls)  # NaN counted as exceeding
     rows += [{"source": src, "compartment": c, "somers_d": v} for c, v in obs.items()]
     rows.append(
         {
