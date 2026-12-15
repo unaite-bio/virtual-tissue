@@ -82,6 +82,10 @@ safetensors = "*"
 default = ["dev"]
 torch = { features = ["torch"], no-default-feature = true }
 
+[tool.ruff.lint.per-file-ignores]
+# Cell 1 rebuilds the main notebook's state with run_cell, so ruff can't see these names
+"notebooks/Christian_EDA/Christian_Causer_registration_comparison.ipynb" = ["F821", "PLW1510", "SIM115"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/usbb/methods"]
 markers = ["gpu: needs a GPU", "slow: long-running"]
