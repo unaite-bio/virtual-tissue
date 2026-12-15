@@ -1,4 +1,4 @@
-"""The per-spot statistics the concordance scorers rest on (scripts/alignment_scoring.py)."""
+"""The per-spot statistics the concordance scorers rest on (scripts/Causer_et_al_2023/alignment_scoring.py)."""
 
 import sys
 from pathlib import Path
@@ -8,8 +8,20 @@ import pandas as pd
 import pytest
 from scipy.spatial import cKDTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from alignment_scoring import SPOT_RADIUS_UM, gi_star, kernel_panck, pval, ring, smoothed_peak
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "Causer_et_al_2023"))
+from alignment_scoring import (
+    SPOT_RADIUS_UM,
+    auc_rows,
+    gi_star,
+    kernel_average,
+    kernel_panck,
+    kernel_weights,
+    label_pool,
+    pval,
+    ring,
+    smoothed_peak,
+    spatial_blocks,
+)
 
 PITCH = 100.0  # Visium centre-to-centre distance, um
 
@@ -88,3 +100,35 @@ def test_smoothed_peak_finds_the_bump_and_adds_the_column():
     surf["score"] = np.exp(-((surf.dx - 50) ** 2 + surf.dy**2) / (2 * 40**2))
     peak = smoothed_peak(surf, "score")
     assert (peak.dx, peak.dy) == (50, 0) and "score_smoothed" in surf
+
+
+def test_auc_rows_matches_counting_pairs_with_ties_as_half():
+    rng = np.random.default_rng(0)
+    A = rng.integers(0, 5, size=(3, 30)).astype(float)  # many ties
+    pos, neg = np.arange(0, 12), np.arange(12, 30)
+    brute = [np.mean([(a > b) + 0.5 * (a == b) for a in row[pos] for b in row[neg]]) for row in A]
+    np.testing.assert_allclose(auc_rows(A, pos, neg), brute)
+
+
+def test_label_pool_maps_labels_and_leaves_unmapped_out():
+    comps = {
+        "tumour": {"labels": ["Invasive carcinoma", "Epithelium"]},
+        "myeloid": {"labels": None},
+        "unmapped_labels": ["Necrosis"],
+    }
+    comp_of, pool = label_pool(comps, ["Epithelium", "Necrosis", "nan"])
+    assert list(comp_of) == ["tumour", None, None] and list(pool) == [True, False, False]
+
+
+def test_kernel_average_without_prior_gives_the_slide_mean_to_an_empty_spot():
+    cells = np.array([[0.0, 0.0], [10.0, 0.0]])
+    w, i, found = kernel_weights(cKDTree(cells), np.array([[0.0, 0.0], [5000.0, 0.0]]), k=2)
+    out = kernel_average(w, i, found, np.array([2.0, 4.0]), prior_weight=0)
+    w0 = np.exp(-0.5 * (10 / SPOT_RADIUS_UM) ** 2)
+    assert out[0] == pytest.approx((2 + 4 * w0) / (1 + w0)) and out[1] == pytest.approx(3.0)
+
+
+def test_spatial_blocks_partition_the_points():
+    xy = np.array([[10.0, 10.0], [290.0, 10.0], [310.0, 10.0], [10.0, 650.0]])
+    blocks = spatial_blocks(xy, 300)
+    assert sorted(map(sorted, map(list, blocks))) == [[0, 1], [2], [3]]

@@ -1,11 +1,11 @@
 #!/usr/bin/env python
-"""Export the store's Visium spots for SpaCET and run scripts/run_spacet.R.
+"""Export the store's Visium spots for SpaCET and run scripts/Causer_et_al_2023/run_spacet.R.
 
 Spec: configs/causer2023_concordance_spec.yaml (deconvolution.primary). Uses spot_rna.h5ad raw counts for
 all spots in the store; reads no labels and no CODEX data. Coordinates mirror Space Ranger's columns
 (SpaCET uses them only for plotting and interface functions, not for deconvolution).
 
-Usage: python scripts/run_spacet.py [spec.yaml]
+Usage: python scripts/Causer_et_al_2023/run_spacet.py [spec.yaml]
 """
 
 import json
@@ -20,7 +20,7 @@ import pandas as pd
 import scipy.io
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
 spec = yaml.safe_load(SPEC.read_text())
 STORE = ROOT / spec["store"]
@@ -61,5 +61,8 @@ with tempfile.TemporaryDirectory() as work:
     (w / "barcodes.txt").write_text("\n".join(rna.obs_names) + "\n")
     coords.to_csv(w / "spots.csv")
     print(f"exported {X.shape[0]} genes x {X.shape[1]} spots; running SpaCET", flush=True)
-    subprocess.run([str(RSCRIPT), str(ROOT / "scripts/run_spacet.R"), str(w), str(OUT)], check=True)
+    subprocess.run(
+        [str(RSCRIPT), str(ROOT / "scripts/Causer_et_al_2023/run_spacet.R"), str(w), str(OUT)],
+        check=True,
+    )
 print("wrote", f"{OUT}_spacet_props.csv")

@@ -5,54 +5,46 @@ on the registered frame (SimpleITK affine + B-spline 4x4). Primary alignment tes
 Per gating compartment, Spearman rho between SpaCET fraction and CODEX type fraction per spot; macro mean.
 Displacement null (CODEX moved 500-1000 um) and shift curve (0-200 um) with peak estimate and coverage.
 
-Usage: python scripts/score_edge2.py [spec.yaml]
+Usage: python scripts/Causer_et_al_2023/score_edge2.py [spec.yaml]
 """
 
 import sys
 from pathlib import Path
 
-import anndata as ad
 import numpy as np
 import pandas as pd
-import yaml
-from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import SPOT_RADIUS_UM, kernel_panck, pval, ring, smoothed_peak
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_scoring import (
+    cells_per_spot,
+    deconv,
+    kernel_panck,
+    load_frame,
+    pval,
+    ring,
+    smoothed_peak,
+)
 
-SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
-spec = yaml.safe_load(SPEC.read_text())
-assert spec["status"] == "frozen", "spec must be frozen before scoring"
-STORE = ROOT / spec["store"]
+f = load_frame(sys.argv[1] if len(sys.argv) > 1 else None)
+spec, comps, spots, xy, STORE = f.spec, f.comps, f.spots, f.xy, f.store
 e2 = spec["edges"]["edge2_visium_vs_codex"]
-comps = spec["compartments"]
 GATE = e2["gating_compartments"]
 REPORT = [c for c in e2["report_only"] if c in comps]  # stroma_other
 
-rna = ad.read_h5ad(STORE / "spot_rna.h5ad")
-spots = rna.obsm["spatial"]
-props = pd.read_csv(f"{STORE}_spacet_props.csv", index_col=0).loc[rna.obs_names]
-cells = ad.read_h5ad(STORE / "cell_protein.h5ad", backed="r")
-xy = np.asarray(cells.obsm["spatial"])
-types = pd.read_csv(f"{STORE}_codex_types.csv", index_col=0)
-assert (types.index == cells.obs_names).all(), "codex_types rows must match cell_protein order"
-
-deconv = {c: props[comps[c]["deconvolution"]].sum(1).to_numpy() for c in GATE + REPORT}
-is_type = {c: (types["cell_type"] == c).to_numpy() for c in GATE + REPORT}
+fractions = deconv(f, GATE + REPORT)
+is_type = {c: f.types == c for c in GATE + REPORT}
 
 
 def score(shift=(0.0, 0.0)):
     """Per-compartment Spearman rho with CODEX cells displaced by shift (um)."""
     moved = xy + np.asarray(shift)
     rho = {
-        c: spearmanr(deconv[c], kernel_panck(moved, spots, is_type[c])).statistic
+        c: spearmanr(fractions[c], kernel_panck(moved, spots, is_type[c])).statistic
         for c in GATE + REPORT
     }
     rho["macro"] = np.mean([rho[c] for c in GATE])
-    n = np.array([len(h) for h in cKDTree(moved).query_ball_point(spots, r=SPOT_RADIUS_UM)])
-    rho["coverage"] = (n >= 3).mean()
+    rho["coverage"] = (cells_per_spot(moved, spots) >= 3).mean()
     return rho
 
 

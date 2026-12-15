@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
 # SpaCET deconvolution of the store's Visium spots, as fixed in configs/causer2023_concordance_spec.yaml
 # (deconvolution.primary): cancerType = "HNSC", default parameters, then malignant-state deconvolution.
-# Inputs are written by scripts/run_spacet.py (raw counts as MatrixMarket + spot coordinates).
-# Usage: Rscript scripts/run_spacet.R <work_dir> <out_prefix>
+# Inputs are written by scripts/Causer_et_al_2023/run_spacet.py (raw counts as MatrixMarket + spot coordinates).
+# Usage: Rscript scripts/Causer_et_al_2023/run_spacet.R <work_dir> <out_prefix>
 
 suppressMessages({ library(SpaCET); library(Matrix) })
 args <- commandArgs(trailingOnly = TRUE)

@@ -8,19 +8,27 @@ kernel PanCK+ score is computed once, then spots are resampled:
   iid    stratified by class (spots treated as independent; optimistic)
   block  300 um spatial blocks (keeps neighbouring spots together; honest about spatial correlation)
 
-Usage: python scripts/bootstrap_auc.py [n_boot]
+Usage: python scripts/Causer_et_al_2023/bootstrap_auc.py [n_boot]
 """
 
 import sys
 from pathlib import Path
 
+import anndata as ad
 import numpy as np
 import pandas as pd
-from scipy.stats import rankdata
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import CARCINOMA, LYMPHOCYTE, kernel_panck, score_alignment
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_scoring import (
+    CARCINOMA,
+    LYMPHOCYTE,
+    ROOT,
+    auc_rows,
+    draw_blocks,
+    kernel_panck,
+    score_alignment,
+    spatial_blocks,
+)
 
 N_BOOT = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
 BLOCK_UM = 300
@@ -33,6 +41,11 @@ place = {
     "rigid 209 (NCC)": z["ncc_xy_um"],
     "B-spline 4x4": to_um(z["sitk_best_px"]),
 }
+# The B-spline placement must be the registration the store was built from (register_codex.py)
+registered = ad.read_h5ad(ROOT / "data/aligned_files/codex_alignment/codex_S01_mar21_aligned.h5ad")
+assert np.allclose(place["B-spline 4x4"], registered.obsm["spatial_mar21_um"]), (
+    "scoring_state.npz B-spline placement differs from codex_S01_mar21_aligned.h5ad"
+)
 for name, xy in place.items():  # must reproduce the comparison notebook's numbers
     print(f"{name:16s} AUC_fixed {score_alignment(xy, spots, lab, pan)[0]['AUC_fixed']:.3f}")
 
@@ -48,27 +61,18 @@ for d in [25, 50, 100]:
 
 def auc(score, idx):
     """Mann-Whitney AUC on resampled spots; score may be (n,) or (k, n) (mean over rows)."""
-    s = np.atleast_2d(score)[:, idx]
-    pos = y[idx]
-    r = np.apply_along_axis(rankdata, 1, s)
-    n1, n0 = pos.sum(), (~pos).sum()
-    return float(np.mean((r[:, pos].sum(1) - n1 * (n1 + 1) / 2) / (n1 * n0)))
+    return float(np.mean(auc_rows(np.atleast_2d(score), idx[y[idx]], idx[~y[idx]])))
 
 
 rng = np.random.default_rng(0)
 ci, li = np.flatnonzero(y), np.flatnonzero(~y)
-blk = np.floor(sp / BLOCK_UM).astype(int)
-_, block_id = np.unique(blk, axis=0, return_inverse=True)
-blocks = [np.flatnonzero(block_id.ravel() == b) for b in range(block_id.max() + 1)]
+blocks = spatial_blocks(sp, BLOCK_UM)
 
 
 def draw(kind):
     if kind == "iid":
         return np.r_[rng.choice(ci, len(ci)), rng.choice(li, len(li))]
-    while True:  # resample blocks until both classes are present
-        idx = np.concatenate([blocks[b] for b in rng.integers(len(blocks), size=len(blocks))])
-        if y[idx].any() and (~y[idx]).any():
-            return idx
+    return draw_blocks(blocks, rng, lambda i: y[i].any() and (~y[i]).any())
 
 
 pairs = [

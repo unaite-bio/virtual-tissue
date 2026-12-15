@@ -16,38 +16,11 @@ Variants (all deterministic: 1 thread, every pixel):
   grey_mask    greyscale, piece-2 crop + tissue mask, pyramid 4/2/1 both steps (comparison notebook)
   haem_mask    haematoxylin, crop + mask, 4/2/1 (the method used for the store)
 
-Usage: python scripts/method_selection/paper_method_registration.py   (from repo root; ~5-10 min)
+Usage: python scripts/Causer_et_al_2023/method_selection/paper_method_registration.py   (from repo root; ~5-10 min)
 """
 
-import json
-import os
 import sys
 from pathlib import Path
-
-import matplotlib
-
-matplotlib.use("Agg")
-from IPython.core.interactiveshell import InteractiveShell
-
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import CARCINOMA, LYMPHOCYTE, score_alignment
-
-NB = ROOT / "notebooks/Christian_EDA/Christian_Causer_et_al_2023.ipynb"
-
-# Rebuild the main notebook's state, skipping cells that write files
-os.chdir(NB.parent)
-sh = InteractiveShell.instance()
-for c in json.loads(NB.read_text())["cells"]:
-    src = "".join(c["source"])
-    if c["cell_type"] != "code" or "write_h5ad" in src or "to_csv" in src:
-        continue
-    r = sh.run_cell(src, silent=True)
-    if not r.success:
-        raise RuntimeError(f"notebook cell failed:\n{src[:300]}") from (
-            r.error_in_exec or r.error_before_exec
-        )
-ns = sh.user_ns
 
 import numpy as np
 import pandas as pd
@@ -55,109 +28,55 @@ import SimpleITK as sitk
 from scipy import ndimage as ndi
 from skimage.color import rgb2hed
 from skimage.morphology import dilation, disk
-from skimage.transform import warp
 from sklearn.metrics import roc_auc_score
 
-sitk.ProcessObject_SetGlobalDefaultNumberOfThreads(1)
-he, img, codex = ns["he"], ns["img"], ns["codex"]
-X0, Y0, X1, Y1 = ns["X0"], ns["Y0"], ns["X1"], ns["Y1"]
-um_per_hires, um_per_codex_px = ns["um_per_hires"], ns["um_per_codex_px"]
-s0, rot_flip, groups, r2 = ns["s0"], ns["rot_flip"], ns["groups"], ns["pieces"][2]
-spots_p2, lab, pan_pos, hema_spot = ns["spots_p2"], ns["lab"], ns["pan_pos"], ns["hema_spot"]
-piece2_full = dilation(groups == r2.label, disk(15))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from alignment_scoring import (
+    CARCINOMA,
+    LYMPHOCYTE,
+    ROOT,
+    hema_per_spot,
+    mar21_tissue,
+    mar21_visium,
+    pan_pos,
+    score_alignment,
+    spots_in_piece2,
+)
+from register_codex import (
+    codex_image,
+    codex_mask_points,
+    load_codex,
+    move_cells,
+    outline_shift,
+    register,
+    rot_flip,
+    to_sitk,
+    warp_codex,
+)
+
+# The state the main notebook builds (cells 3, 22, 31, 35, 45, 47, 53, 55), from the shared code
+codex, img, tissue = load_codex(), codex_image(), mar21_tissue()
+he, um_per_hires = tissue.he, tissue.um_per_hires
+X0, Y0, X1, Y1 = tissue.crop
+s0 = outline_shift(tissue, codex_mask_points(img))
+rna = mar21_visium()
+slide_um, in_p2 = spots_in_piece2(rna, tissue)
+spots_p2 = slide_um[in_p2]
+lab = rna.obs["pathologist_annotation"].to_numpy()[in_p2]
+pan = pan_pos(codex)
+hema_spot = hema_per_spot(he, um_per_hires, spots_p2)
+piece2_full = dilation(tissue.groups == tissue.piece2.label, disk(15))
 
 
 def score(xy_um):
-    """Fixed-set + legacy AUC (see scripts/alignment_scoring.py); returns (metrics, kernel scores)."""
-    return score_alignment(xy_um, spots_p2, lab, pan_pos, hema_spot)
-
-
-def to_sitk(a):
-    a = a.astype(np.float32)
-    return sitk.GetImageFromArray((a - a.min()) / (np.ptp(a) + 1e-9))
+    """Fixed-set + legacy AUC (alignment_scoring.score_alignment); returns (metrics, kernel scores)."""
+    return score_alignment(xy_um, spots_p2, lab, pan, hema_spot)
 
 
 def dapi_in_frame(ox, oy, shape):
     """DAPI (level 3) rotated 204 deg and placed by the outline fit, in a hires frame whose
     top-left is hires px (ox, oy)."""
-    a = np.deg2rad(204)
-    R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-
-    def inv(xy):
-        return (((xy + [ox, oy] - s0) * um_per_hires) @ R) / um_per_codex_px
-
-    return (warp(img[0], inv, output_shape=shape, order=1, cval=0) * 255).astype(np.uint8)
-
-
-def method(mask, shrink, smooth):
-    R = sitk.ImageRegistrationMethod()
-    R.SetMetricAsMattesMutualInformation(numberOfHistogramBins=50)
-    R.SetMetricSamplingStrategy(R.NONE)
-    if mask is not None:
-        R.SetMetricFixedMask(sitk.GetImageFromArray(mask.astype(np.uint8)))
-    R.SetInterpolator(sitk.sitkLinear)
-    R.SetShrinkFactorsPerLevel(shrink)
-    R.SetSmoothingSigmasPerLevel(smooth)
-    R.SmoothingSigmasAreSpecifiedInPhysicalUnitsOff()
-    return R
-
-
-def register(F, M, mask, aff_pyr, bs_pyr, mesh):
-    R = method(mask, *aff_pyr)
-    R.SetOptimizerAsRegularStepGradientDescent(
-        learningRate=1.0, minStep=1e-4, numberOfIterations=300
-    )
-    R.SetOptimizerScalesFromPhysicalShift()
-    R.SetInitialTransform(
-        sitk.CenteredTransformInitializer(
-            F, M, sitk.AffineTransform(2), sitk.CenteredTransformInitializerFilter.GEOMETRY
-        ),
-        inPlace=False,
-    )
-    tx = R.Execute(F, M)
-    aff = sitk.AffineTransform(
-        tx.GetNthTransform(0) if tx.GetName() == "CompositeTransform" else tx
-    )
-    out = {"affine": aff}
-    for m in mesh:
-        R = method(mask, *bs_pyr)
-        R.SetOptimizerAsLBFGSB(
-            gradientConvergenceTolerance=1e-5,
-            numberOfIterations=100,
-            maximumNumberOfCorrections=5,
-            maximumNumberOfFunctionEvaluations=1000,
-        )
-        bs = sitk.BSplineTransformInitializer(F, [m, m], order=3)
-        R.SetMovingInitialTransform(aff)
-        R.SetInitialTransform(bs, inPlace=True)
-        R.Execute(F, M)
-        out[f"B-spline {m}x{m}"] = sitk.CompositeTransform([aff, bs])
-    return out
-
-
-def move_cells(tx, pts, F):
-    if tx.GetName() == "AffineTransform":
-        inv = tx.GetInverse()
-        jmin = np.nan
-    else:
-        field = sitk.TransformToDisplacementField(
-            tx, sitk.sitkVectorFloat64, F.GetSize(), F.GetOrigin(), F.GetSpacing(), F.GetDirection()
-        )
-        jac = sitk.GetArrayFromImage(sitk.DisplacementFieldJacobianDeterminant(field))
-        jmin = float(jac[piece2_mask_for(F)].min())
-        inv = sitk.DisplacementFieldTransform(
-            sitk.InvertDisplacementField(
-                field, maximumNumberOfIterations=50, enforceBoundaryCondition=False
-            )
-        )
-    return np.array([inv.TransformPoint(p) for p in pts.tolist()]), jmin
-
-
-_masks = {}
-
-
-def piece2_mask_for(F):
-    return _masks[F.GetSize()]
+    return (warp_codex(img[0], s0, um_per_hires, [ox, oy], shape) * 255).astype(np.uint8)
 
 
 start_um = rot_flip(codex.obsm["spatial"], 204, False) + s0 * um_per_hires  # slide µm
@@ -246,10 +165,9 @@ for name, v in variants.items():
     ox, oy = fr["origin"]
     F = to_sitk(v["fixed"][fr["sl"]])
     M = to_sitk(dapi_in_frame(ox, oy, fr["shape"]))
-    _masks[F.GetSize()] = piece2_full[fr["sl"]]
     cells_px = start_um / um_per_hires - [ox, oy]
     for step, tx in register(F, M, v["mask"], v["aff"], v["bs"], [4, 8]).items():
-        moved, jmin = move_cells(tx, cells_px, F)
+        moved, jmin = move_cells(tx, cells_px, F, piece2_full[fr["sl"]])
         xy_um = (moved + [ox, oy]) * um_per_hires
         m, _ = score(xy_um)
         move = float(np.median(np.linalg.norm(moved - cells_px, axis=1)) * um_per_hires)

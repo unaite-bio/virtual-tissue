@@ -16,7 +16,7 @@ Per marker:
 
 CD20 diagnostics: what the brightest CD20 cells look like on PanCK / CD45 / HLA-DR / DAPI.
 
-Usage: python scripts/codex_marker_qc.py [store_dir] [qptiff]
+Usage: python scripts/Causer_et_al_2023/codex_marker_qc.py [store_dir] [qptiff]
 """
 
 import re
@@ -31,7 +31,7 @@ from scipy.spatial import cKDTree
 from scipy.stats import rankdata, spearmanr
 from sklearn.mixture import GaussianMixture
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 STORE = (
     Path(sys.argv[1])
     if len(sys.argv) > 1
@@ -89,11 +89,14 @@ def eta2_phase(r, px, py, k=10):
     return np.var(mu[b]) / np.var(r)
 
 
-def eta2_bins(v, s):
-    _, inv = np.unique(
-        (xy[:, 0] // s).astype(int) * 100000 + (xy[:, 1] // s).astype(int), return_inverse=True
-    )
-    return np.var((np.bincount(inv, v) / np.bincount(inv))[inv]) / np.var(v)
+# 55 um square bins (spot scale), shared by the eta^2 and the marker correlations below
+_, BIN55 = np.unique(
+    (xy[:, 0] // 55).astype(int) * 100000 + (xy[:, 1] // 55).astype(int), return_inverse=True
+)
+
+
+def eta2_bins(v):
+    return np.var((np.bincount(BIN55, v) / np.bincount(BIN55))[BIN55]) / np.var(v)
 
 
 rows = []
@@ -111,7 +114,7 @@ for j, m in enumerate(M):
             "channel": chan[m][0],
             "cycle": chan[m][1],
             "tiling_x_null": e / np.median([eta2_phase(r, *p) for p in null_periods]),
-            "spot_scale_signal": eta2_bins(v, 55),
+            "spot_scale_signal": eta2_bins(v),
             "ashman_D": np.sqrt(2) * abs(mu[0] - mu[1]) / np.sqrt(sd[0] ** 2 + sd[1] ** 2),
             "p99_p50": np.percentile(raw, 99) / np.percentile(raw, 50),
             "nuc_minus_ring": np.median(nuc[top, j] - ring[top, j]),
@@ -120,11 +123,9 @@ for j, m in enumerate(M):
 res = pd.DataFrame(rows).set_index("marker")
 
 # spot-scale (55 um bins) Spearman between markers
-_, inv = np.unique(
-    (xy[:, 0] // 55).astype(int) * 100000 + (xy[:, 1] // 55).astype(int), return_inverse=True
-)
 S = pd.DataFrame(
-    np.array([np.bincount(inv, L[:, j]) / np.bincount(inv) for j in range(len(M))]).T, columns=M
+    np.array([np.bincount(BIN55, L[:, j]) / np.bincount(BIN55) for j in range(len(M))]).T,
+    columns=M,
 )
 corr = S.corr("spearman")
 

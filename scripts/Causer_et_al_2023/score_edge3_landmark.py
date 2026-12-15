@@ -8,74 +8,51 @@ landmark  RNA macrophage-programme hotspot vs CODEX myeloid hotspot (Getis-Ord G
           spots vs the rest; report_only
 Both: displacement null (CODEX moved 500-1000 um) and shift curve (0-200 um).
 
-Usage: python scripts/score_edge3_landmark.py [spec.yaml]
+Usage: python scripts/Causer_et_al_2023/score_edge3_landmark.py [spec.yaml]
 """
 
 import sys
 from pathlib import Path
 
-import anndata as ad
 import numpy as np
 import pandas as pd
-import scanpy as sc
-import yaml
 from scipy.spatial import cKDTree
-from sklearn.metrics import roc_auc_score
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import SPOT_RADIUS_UM, gi_star, kernel_panck, pval, ring, smoothed_peak
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_scoring import (
+    cells_per_spot,
+    gi_star,
+    kernel_panck,
+    label_pool,
+    load_frame,
+    programme_score,
+    pval,
+    ring,
+    smoothed_peak,
+    somers_d,
+)
 
-SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
-spec = yaml.safe_load(SPEC.read_text())
-assert spec["status"] == "frozen", "spec must be frozen before scoring"
-STORE = ROOT / spec["store"]
-comps = spec["compartments"]
+f = load_frame(sys.argv[1] if len(sys.argv) > 1 else None)
+spec, comps, rna, spots, xy, STORE = f.spec, f.comps, f.rna, f.spots, f.xy, f.store
 e3 = spec["edges"]["edge3_codex_vs_labels"]
 GATE, REPORT = e3["gating_compartments"], [c for c in e3["report_only"] if c in comps]
 lm = spec["landmark"]
-
-rna = ad.read_h5ad(STORE / "spot_rna.h5ad")
-spots = rna.obsm["spatial"]
-lab = rna.obs["pathologist_annotation"].astype(str).to_numpy()
-cells = ad.read_h5ad(STORE / "cell_protein.h5ad", backed="r")
-xy = np.asarray(cells.obsm["spatial"])
-types = pd.read_csv(f"{STORE}_codex_types.csv", index_col=0)
-assert (types.index == cells.obs_names).all(), "codex_types rows must match cell_protein order"
-is_type = {c: (types["cell_type"] == c).to_numpy() for c in [*GATE, *REPORT, "myeloid"]}
-
-# Edge 3 spot pool: spots whose label maps to any compartment (same rule as edge 1)
-label_to_comp = {
-    lbl: c for c in comps if c != "unmapped_labels" for lbl in (comps[c]["labels"] or [])
-}
-comp_of = np.array([label_to_comp.get(lbl) for lbl in lab], dtype=object)
-pool = comp_of != None
+is_type = {c: f.types == c for c in [*GATE, *REPORT, "myeloid"]}
+comp_of, pool = label_pool(comps, f.lab)  # same rule as edge 1
 
 # Landmark: RNA side is fixed (no CODEX); same scoring settings as edge-1 programmes
-x = rna.copy()
-sc.pp.normalize_total(x, target_sum=1e4)
-sc.pp.log1p(x)
-sc.tl.score_genes(
-    x, [g for g in lm["rna_programme"] if g in x.var_names], score_name="mac", random_state=0
-)
 nbr = cKDTree(spots).query(spots, k=7)[1]  # self + 6 nearest spots
-
-
-rna_hot = gi_star(x.obs["mac"].to_numpy(), nbr) > 1.96
+rna_hot = gi_star(programme_score(rna, lm["rna_programme"], "mac"), nbr) > 1.96
 assert rna_hot.sum() >= 10, "RNA macrophage hotspot too small to score"
-
-
-def dD(score, pos):
-    return 2 * roc_auc_score(pos, score) - 1
 
 
 def score(shift=(0.0, 0.0)):
     moved = xy + np.asarray(shift)
     frac = {c: kernel_panck(moved, spots, v) for c, v in is_type.items()}
-    out = {c: dD(frac[c][pool], comp_of[pool] == c) for c in GATE + REPORT}
+    out = {c: somers_d(comp_of[pool] == c, frac[c][pool]) for c in GATE + REPORT}
     out["edge3_macro"] = np.mean([out[c] for c in GATE])
     codex_hot = gi_star(frac["myeloid"], nbr) > 1.96
-    out["lm_enrichment"] = dD(frac["myeloid"], rna_hot)
+    out["lm_enrichment"] = somers_d(rna_hot, frac["myeloid"])
     out["lm_dice"] = 2 * (codex_hot & rna_hot).sum() / max(codex_hot.sum() + rna_hot.sum(), 1)
     out["lm_codex_hot_n"] = int(codex_hot.sum())
     out["lm_offset_um"] = (
@@ -83,8 +60,7 @@ def score(shift=(0.0, 0.0)):
         if codex_hot.any()
         else np.nan
     )
-    n = np.array([len(h) for h in cKDTree(moved).query_ball_point(spots, r=SPOT_RADIUS_UM)])
-    out["coverage"] = (n >= 3).mean()
+    out["coverage"] = (cells_per_spot(moved, spots) >= 3).mean()
     out["_codex_hot"] = codex_hot
     return out
 

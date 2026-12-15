@@ -3,59 +3,37 @@
 registration-free). Scores SpaCET compartment fractions (gating) and gene-programme scores (report_only)
 with one-vs-rest Somers' D, plus the lattice displacement null for the macro score.
 
-Usage: python scripts/score_edge1.py [spec.yaml]
+Usage: python scripts/Causer_et_al_2023/score_edge1.py [spec.yaml]
 """
 
 import sys
 from pathlib import Path
 
-import anndata as ad
 import numpy as np
 import pandas as pd
-import scanpy as sc
-import yaml
 from scipy.spatial import cKDTree
-from sklearn.metrics import roc_auc_score
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import pval, ring
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_scoring import deconv, label_pool, load_frame, programme_score, pval, ring, somers_d
 
-SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
-spec = yaml.safe_load(SPEC.read_text())
-assert spec["status"] == "frozen", "spec must be frozen before scoring"
-STORE = ROOT / spec["store"]
+f = load_frame(sys.argv[1] if len(sys.argv) > 1 else None, cells=False)
+spec, comps, rna, lab, xy, STORE = f.spec, f.comps, f.rna, f.lab, f.spots, f.store
 e1 = spec["edges"]["edge1_visium_vs_labels"]
-comps = spec["compartments"]
 GATE = e1["gating_compartments"]
-
-rna = ad.read_h5ad(STORE / "spot_rna.h5ad")
-lab = rna.obs["pathologist_annotation"].astype(str).to_numpy()
-xy = rna.obsm["spatial"]
-props = pd.read_csv(f"{STORE}_spacet_props.csv", index_col=0).loc[rna.obs_names]
+props = f.props
 
 # Continuous scores per compartment: SpaCET fractions and gene-programme scores
-spacet = pd.DataFrame(
-    {c: props[comps[c]["deconvolution"]].sum(1) for c in GATE}, index=rna.obs_names
+spacet = pd.DataFrame(deconv(f, GATE), index=rna.obs_names)
+prog = pd.DataFrame(
+    {n: programme_score(rna, g, n) for n, g in e1["gene_programme_scores"]["programmes"].items()},
+    index=rna.obs_names,
 )
-x = rna.copy()
-sc.pp.normalize_total(x, target_sum=1e4)
-sc.pp.log1p(x)
-prog = {}
-for name, genes in e1["gene_programme_scores"]["programmes"].items():
-    g = [s for s in genes if s in x.var_names]
-    sc.tl.score_genes(x, g, score_name=name, random_state=0)
-    prog[name] = x.obs[name].to_numpy()
-prog = pd.DataFrame(prog, index=rna.obs_names)
-
-label_to_comp = {l: c for c in GATE for l in (comps[c]["labels"] or [])}
 
 
 def somers(score, labels):
     """Per-compartment one-vs-rest Somers' D over spots whose label maps to a compartment."""
-    comp = np.array([label_to_comp.get(l) for l in labels], dtype=object)
-    m = comp != None
-    return {c: 2 * roc_auc_score(comp[m] == c, score[c].to_numpy()[m]) - 1 for c in GATE}
+    comp, m = label_pool(comps, labels)
+    return {c: somers_d(comp[m] == c, score[c].to_numpy()[m]) for c in GATE}
 
 
 def lattice_shift(shift):
@@ -100,14 +78,14 @@ rows.append(
     {
         "source": "SpaCET",
         "compartment": "Malignant: carcinoma vs epithelium",
-        "somers_d": 2 * roc_auc_score(car, props["Malignant"].to_numpy()[m]) - 1,
+        "somers_d": somers_d(car, props["Malignant"].to_numpy()[m]),
     }
 )
 rows.append(
     {
         "source": "programme",
         "compartment": "p_emt: carcinoma vs epithelium",
-        "somers_d": 2 * roc_auc_score(car, prog["p_emt"].to_numpy()[m]) - 1,
+        "somers_d": somers_d(car, prog["p_emt"].to_numpy()[m]),
     }
 )
 

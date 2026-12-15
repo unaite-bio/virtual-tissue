@@ -10,4 +10,4 @@ store depends on these scripts; the comparison notebook
   whatever those cells hold now
 - `rna_protein_concordance.py`: RNA vs protein side analysis
 
-Run them from the repo root, e.g. `python scripts/method_selection/landmark_tre.py --work outputs/valis_mar21`.
+Run them from the repo root, e.g. `python scripts/Causer_et_al_2023/method_selection/landmark_tre.py --work outputs/valis_mar21`.

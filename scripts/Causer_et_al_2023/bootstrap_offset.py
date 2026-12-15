@@ -13,28 +13,44 @@ Metrics:
              (sigma 27.5 um, cut at 82.5 um) instead of rna_protein_concordance.py's 27.5 um ball mean, so
              every spot has a value at every shift.
 
-Usage: python scripts/bootstrap_offset.py [n_boot]
+Usage: python scripts/Causer_et_al_2023/bootstrap_offset.py [n_boot]
 """
 
 import sys
 from pathlib import Path
 
-import anndata as ad
 import numpy as np
 import pandas as pd
-import yaml
 from scipy.spatial import cKDTree
 from scipy.stats import rankdata
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import CARCINOMA, LYMPHOCYTE, SPOT_RADIUS_UM
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_scoring import (
+    CARCINOMA,
+    LYMPHOCYTE,
+    auc_rows,
+    deconv,
+    draw_blocks,
+    kernel_average,
+    kernel_weights,
+    load_frame,
+    pan_pos,
+    spatial_blocks,
+)
 
 N_BOOT = int(sys.argv[1]) if len(sys.argv) > 1 else 500
-BLOCK_UM, SIGMA = 300, SPOT_RADIUS_UM
-spec = yaml.safe_load((ROOT / "configs/causer2023_concordance_spec.yaml").read_text())
-STORE = ROOT / spec["store"]
-comps = spec["compartments"]
+BLOCK_UM = 300
+f = load_frame()
+spec, rna, spots, lab, cells, xy, types, STORE = (
+    f.spec,
+    f.rna,
+    f.spots,
+    f.lab,
+    f.cells,
+    f.xy,
+    f.types,
+    f.store,
+)
 PAIRS = {  # primary tier (spec / marker QC) + HLA-DR (the one shift-sensitive marker so far)
     "PANCK": ["KRT5", "KRT8", "KRT13", "KRT14", "KRT18"],
     "CD68": ["CD68"],
@@ -45,26 +61,21 @@ PAIRS = {  # primary tier (spec / marker QC) + HLA-DR (the one shift-sensitive m
 }
 PRIMARY = ["PANCK", "CD68", "CD107a", "CD45", "KI67"]
 
-rna = ad.read_h5ad(STORE / "spot_rna.h5ad")
-spots = rna.obsm["spatial"]
-lab = rna.obs["pathologist_annotation"].astype(str).to_numpy()
-cells = ad.read_h5ad(STORE / "cell_protein.h5ad")
-xy = np.asarray(cells.obsm["spatial"])
 L = np.log1p(np.asarray(cells.X, float))
 var = list(cells.var_names)
-types = pd.read_csv(f"{STORE}_codex_types.csv", index_col=0)["cell_type"].to_numpy()
-props = pd.read_csv(f"{STORE}_spacet_props.csv", index_col=0).loc[rna.obs_names]
 
 counts = rna.X.tocsc()
 cp10k = counts.multiply(1e4 / np.asarray(counts.sum(1))).tocsc()
+missing = sorted({g for genes in PAIRS.values() for g in genes} - set(rna.var_names))
+assert not missing, f"genes not on the panel: {missing}"  # get_indexer would read the last gene
 rna_of = {
     m: np.asarray(cp10k[:, rna.var_names.get_indexer(g)].sum(1)).ravel() for m, g in PAIRS.items()
 }
 G2 = spec["edges"]["edge2_visium_vs_codex"]["gating_compartments"]
-deconv = {c: props[comps[c]["deconvolution"]].sum(1).to_numpy() for c in G2}
+fractions = deconv(f, G2)
 
 # Per-cell indicators / values whose kernel average per spot we need at each shift
-feats = {"pan": (L[:, var.index("PANCK")] > 1.2).astype(float)}
+feats = {"pan": pan_pos(cells).astype(float)}
 feats |= {f"type_{c}": (types == c).astype(float) for c in G2}
 feats |= {f"prot_{m}": L[:, var.index(m)] for m in PAIRS}
 
@@ -72,16 +83,10 @@ grid = np.array([(dx, dy) for dx in range(-100, 101, 10) for dy in range(-100, 1
 tree = cKDTree(xy)
 V = {k: np.empty((len(grid), len(spots))) for k in feats}
 for g, s in enumerate(grid):  # moving cells by +s == querying spots at -s
-    d, i = tree.query(spots - s, k=20, distance_upper_bound=3 * SIGMA)
-    ok = np.isfinite(d)
-    w = np.where(ok, np.exp(-0.5 * (np.where(ok, d, 0) / SIGMA) ** 2), 0.0)
-    i = np.minimum(i, len(xy) - 1)
-    for k, f in feats.items():
-        num = (w * np.where(ok, f[i], 0)).sum(1)
-        if k.startswith("prot_"):  # plain weighted mean; spots with no cells get the slide mean
-            V[k][g] = np.where(w.sum(1) > 0, num / np.maximum(w.sum(1), 1e-12), f.mean())
-        else:  # kernel_panck: shrink to slide rate with weight of one cell
-            V[k][g] = (num + f.mean()) / (w.sum(1) + 1)
+    w, i, ok = kernel_weights(tree, spots - s)
+    for k, v in feats.items():
+        # protein: plain weighted mean; fractions: kernel_panck's shrink to the slide rate
+        V[k][g] = kernel_average(w, i, ok, v, prior_weight=0 if k.startswith("prot_") else 1)
 
 is_car, is_lym = lab == CARCINOMA, lab == LYMPHOCYTE
 W = np.exp(-0.5 * (np.linalg.norm(grid[:, None] - grid[None], axis=2) / 25) ** 2)
@@ -97,21 +102,13 @@ def spearman_rows(A, b):
     return (ra @ rb) / np.sqrt((ra**2).sum(1) * (rb**2).sum())
 
 
-def auc_rows(A, pos, neg):
-    """AUC (pos vs neg spots) of each row of A."""
-    s = np.concatenate([A[:, pos], A[:, neg]], axis=1)
-    r = rankdata(s, axis=1)
-    n1, n0 = len(pos), len(neg)
-    return (r[:, :n1].sum(1) - n1 * (n1 + 1) / 2) / (n1 * n0)
-
-
 def surfaces(idx):
     """Score surface over the shift grid for every metric, on resampled spot indices idx."""
     out = {}
     pos, neg = idx[is_car[idx]], idx[is_lym[idx]]
     out["AUC"] = auc_rows(V["pan"], pos, neg)
     out["edge2"] = np.mean(
-        [spearman_rows(V[f"type_{c}"][:, idx], deconv[c][idx]) for c in G2], axis=0
+        [spearman_rows(V[f"type_{c}"][:, idx], fractions[c][idx]) for c in G2], axis=0
     )
     rp = {m: spearman_rows(V[f"prot_{m}"][:, idx], rna_of[m][idx]) for m in PAIRS}
     out["rna_prot_primary"] = np.mean([rp[m] for m in PRIMARY], axis=0)
@@ -127,16 +124,11 @@ full = np.arange(len(spots))
 obs = surfaces(full)
 zero = int(np.flatnonzero((grid == 0).all(1))[0])
 
-blk = np.floor(spots / BLOCK_UM).astype(int)
-_, bid = np.unique(blk, axis=0, return_inverse=True)
-blocks = [np.flatnonzero(bid.ravel() == b) for b in range(bid.max() + 1)]
+blocks = spatial_blocks(spots, BLOCK_UM)
 rng = np.random.default_rng(0)
 peaks = {k: [] for k in obs}
 for _ in range(N_BOOT):
-    while True:
-        idx = np.concatenate([blocks[b] for b in rng.integers(len(blocks), size=len(blocks))])
-        if is_car[idx].any() and is_lym[idx].any():
-            break
+    idx = draw_blocks(blocks, rng, lambda i: is_car[i].any() and is_lym[i].any())
     for k, s in surfaces(idx).items():
         peaks[k].append(peak(s))
 

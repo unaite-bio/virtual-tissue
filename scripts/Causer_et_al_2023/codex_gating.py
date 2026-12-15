@@ -10,7 +10,7 @@ Protein data only: no RNA, labels or cross-modal scores are read.
               CD3e+ (T cell, within lymphoid: exploratory, report only)
 
 Writes <store>_codex_types.csv (one row per cell, same order as cell_protein.h5ad) and a figure.
-Usage: python scripts/codex_gating.py [spec.yaml]
+Usage: python scripts/Causer_et_al_2023/codex_gating.py [spec.yaml]
 """
 
 import sys
@@ -26,7 +26,7 @@ from sklearn.mixture import GaussianMixture
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SPEC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "configs/causer2023_concordance_spec.yaml"
 spec = yaml.safe_load(SPEC.read_text())
 STORE = ROOT / spec["store"]

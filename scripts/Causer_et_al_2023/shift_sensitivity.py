@@ -5,49 +5,42 @@ SimpleITK + B-spline 4x4 placement. Report-only diagnostic (not in the frozen sp
 Moves: translations 0-200 um x 16 directions; rotations +-1..20 deg about the cell centroid.
 Each move is reported with its median per-cell displacement (um) so both kinds share one scale.
 
-Usage: python scripts/shift_sensitivity.py
+Usage: python scripts/Causer_et_al_2023/shift_sensitivity.py
 """
 
 import sys
 from pathlib import Path
 
-import anndata as ad
 import numpy as np
 import pandas as pd
-import yaml
 from scipy.stats import spearmanr
-from sklearn.metrics import roc_auc_score
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from alignment_scoring import kernel_panck, score_alignment
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from alignment_scoring import (
+    deconv,
+    kernel_panck,
+    label_pool,
+    load_frame,
+    pan_pos,
+    score_alignment,
+    somers_d,
+)
 
-spec = yaml.safe_load((ROOT / "configs/causer2023_concordance_spec.yaml").read_text())
-STORE = ROOT / spec["store"]
-comps = spec["compartments"]
-
-rna = ad.read_h5ad(STORE / "spot_rna.h5ad")
-spots = rna.obsm["spatial"]
-lab = rna.obs["pathologist_annotation"].astype(str).to_numpy()
-cells = ad.read_h5ad(STORE / "cell_protein.h5ad")
-xy = np.asarray(cells.obsm["spatial"])
-pan_pos = np.log1p(np.asarray(cells[:, "PANCK"].X).ravel()) > 1.2  # same rule as the store QC
-types = pd.read_csv(f"{STORE}_codex_types.csv", index_col=0)["cell_type"].to_numpy()
-props = pd.read_csv(f"{STORE}_spacet_props.csv", index_col=0).loc[rna.obs_names]
+f = load_frame()
+spec, spots, lab, xy, types, STORE = f.spec, f.spots, f.lab, f.xy, f.types, f.store
+pan = pan_pos(f.cells)  # same rule as the store QC
 
 G2 = spec["edges"]["edge2_visium_vs_codex"]["gating_compartments"]
 G3 = spec["edges"]["edge3_codex_vs_labels"]["gating_compartments"]
-deconv = {c: props[comps[c]["deconvolution"]].sum(1).to_numpy() for c in G2}
-l2c = {lbl: c for c in comps if c != "unmapped_labels" for lbl in (comps[c]["labels"] or [])}
-comp_of = np.array([l2c.get(lbl) for lbl in lab], dtype=object)
-pool = comp_of != None
+fractions = deconv(f, G2)
+comp_of, pool = label_pool(f.comps, lab)
 
 
 def scores(moved):
-    m, _ = score_alignment(moved, spots, lab, pan_pos)
+    m, _ = score_alignment(moved, spots, lab, pan)
     frac = {c: kernel_panck(moved, spots, types == c) for c in set(G2) | set(G3)}
-    e2 = np.mean([spearmanr(deconv[c], frac[c]).statistic for c in G2])
-    e3 = np.mean([2 * roc_auc_score(comp_of[pool] == c, frac[c][pool]) - 1 for c in G3])
+    e2 = np.mean([spearmanr(fractions[c], frac[c]).statistic for c in G2])
+    e3 = np.mean([somers_d(comp_of[pool] == c, frac[c][pool]) for c in G3])
     return {
         "AUC_fixed": m["AUC_fixed"],
         "AUC_ge3": m["AUC_ge3"],
