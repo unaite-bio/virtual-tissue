@@ -5,7 +5,7 @@ import pytest
 
 tifffile = pytest.importorskip("tifffile")
 
-from usbb.data.process import bundle_key, prepare
+from usbb.data.process import bundle_key, cut_patches, prepare
 from usbb.data.schema import write_store
 from usbb.data.synthetic import synthetic_store
 from usbb.io import check_file, read_input
@@ -69,6 +69,15 @@ def test_patch_is_zero_outside_the_image(store, tmp_path):
     _, test = prepare([store], card(he=dict(HE, patch_px=128)), "spot", None, tmp_path)
     patch = first_patch(test)  # 64 px half-width around (40, 40): 24 px fall outside
     assert patch[:24].max() == 0 and patch[:, :24].max() == 0 and patch[24:, 24:].max() > 0
+
+
+def test_patch_finds_the_unit_on_an_offset_slide_finer_than_the_patches():
+    he = {"um_per_px": 0.5, "offset_um": [100.0, 40.0]}  # the slide starts at x 100, y 40 µm
+    pixels = np.zeros((200, 300, 3), np.uint8)  # 100 µm high, 150 µm wide
+    pixels[58:62, 118:122] = 255  # a 2 µm square centred on x 160, y 70 µm
+    patch = cut_patches(pixels, he, [[160.0, 70.0]], um_per_px=1.0, size_px=16)[0, ..., 0]
+    rows, cols = np.nonzero(patch > 127)
+    assert sorted(set(rows)) == [7, 8] and sorted(set(cols)) == [7, 8]
 
 
 def test_bundle_folder_is_named_by_its_content(store, tmp_path):
