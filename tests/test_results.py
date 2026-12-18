@@ -74,3 +74,14 @@ def test_only_the_latest_run_of_a_setting_is_kept(results):
 def test_a_run_folder_whose_latest_attempt_failed_is_left_out(results):
     (results / "runs" / "random_features" / "run" / "FAILED.json").write_text("{}")
     assert [run.card.method_id for run in finished_runs(results)] == ["mean_intensity"]
+
+
+def test_runs_of_a_method_without_a_card_are_left_out_with_a_warning(results):
+    run = results / "runs" / "mean_intensity" / "run"
+    gone = shutil.copytree(run, results / "runs" / "renamed" / "run")
+    record = json.loads((gone / "output" / "RUN.json").read_text(encoding="utf-8"))
+    record.update(method_id="renamed")
+    (gone / "output" / "RUN.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.warns(UserWarning, match="method renamed has no card"):
+        methods = [run.card.method_id for run in finished_runs(results)]
+    assert "renamed" not in methods and "mean_intensity" in methods
