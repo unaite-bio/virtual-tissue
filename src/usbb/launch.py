@@ -5,8 +5,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import platform
 import shutil
 import sys
+import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +19,7 @@ import yaml
 from usbb.card import CardError, MethodCard, card_by_id
 from usbb.data.process import prepare
 from usbb.executors import LocalExecutor, Task
-from usbb.run import folder_hash, is_complete, run_key
+from usbb.run import folder_hash, is_complete, publish, run_key
 from usbb.weights import fetch_weights
 
 REPO = Path(__file__).resolve().parents[2]
@@ -123,17 +126,23 @@ def _steps(experiment, stores, config) -> list[Step]:
 
 def _upstream_bundle(outputs, results) -> Path:
     """Copy upstream outputs in as <method_id>.h5ad, in a bundle folder named by its content."""
-    staging = results / "bundles" / f"tmp-{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
+    staging = results / "bundles" / f"tmp-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
     for method_id, path in outputs.items():
         shutil.copyfile(path, staging / f"{method_id}.h5ad")
     final = staging.parent / folder_hash(staging)[:16]
-    if final.exists():
-        shutil.rmtree(staging)
-    else:
-        staging.rename(final)
+    publish(staging, final)
     return final
+
+
+def _claim(run_dir) -> str | None:
+    """Create run_dir/LOCK for this launch; if another launch holds it, return who."""
+    try:
+        with open(run_dir / "LOCK", "x", encoding="utf-8") as lock:
+            lock.write(f"{platform.node()} pid {os.getpid()} at {time.strftime('%Y-%m-%d %H:%M')}")
+    except FileExistsError:
+        return (run_dir / "LOCK").read_text(encoding="utf-8")
+    return None
 
 
 def _task(step, seed, train, test, model, run_dir) -> Task:
@@ -181,28 +190,37 @@ def launch_experiment(path) -> bool:
         wave = [step for step in pending if not set(step.inputs) & waiting]
         pending = [step for step in pending if step not in wave]
         tasks, started = [], []
-        for step in wave:
-            card = step.card
-            missing = [method_id for method_id in step.inputs if method_id not in outputs]
-            if missing:
-                rows.append((card.method_id, "blocked", f"no output from {missing}"))
-                continue
-            if step.inputs:
-                train = None
-                test = _upstream_bundle({i: outputs[i] for i in step.inputs}, results)
-            else:
-                train, test = prepare(stores, card, unit, split, results)
-            key = run_key(card, step.params, seed, train, test, step.lock)
-            run_dir = results / "runs" / card.method_id / key[:16]
-            if is_complete(run_dir, key):
-                outputs[card.method_id] = run_dir / "output" / "output.h5ad"
-                rows.append((card.method_id, "cached", run_dir.relative_to(results)))
-                continue
-            model = fetch_weights(card.weights) if card.weights else None
-            run_dir.mkdir(parents=True, exist_ok=True)
-            tasks.append(_task(step, seed, train, test, model, run_dir))
-            started.append((card.method_id, run_dir, key))
-        executor.run(tasks)
+        try:
+            for step in wave:
+                card = step.card
+                missing = [method_id for method_id in step.inputs if method_id not in outputs]
+                if missing:
+                    rows.append((card.method_id, "blocked", f"no output from {missing}"))
+                    continue
+                if step.inputs:
+                    train = None
+                    test = _upstream_bundle({i: outputs[i] for i in step.inputs}, results)
+                else:
+                    train, test = prepare(stores, card, unit, split, results)
+                key = run_key(card, step.params, seed, train, test, step.lock)
+                run_dir = results / "runs" / card.method_id / key[:16]
+                if is_complete(run_dir, key):
+                    outputs[card.method_id] = run_dir / "output" / "output.h5ad"
+                    rows.append((card.method_id, "cached", run_dir.relative_to(results)))
+                    continue
+                model = fetch_weights(card.weights) if card.weights else None
+                run_dir.mkdir(parents=True, exist_ok=True)
+                holder = _claim(run_dir)
+                if holder:
+                    lock = (run_dir / "LOCK").relative_to(results)
+                    rows.append((card.method_id, "running", f"{lock} held by {holder}"))
+                    continue
+                started.append((card.method_id, run_dir, key))
+                tasks.append(_task(step, seed, train, test, model, run_dir))
+            executor.run(tasks)
+        finally:
+            for _, run_dir, _ in started:
+                (run_dir / "LOCK").unlink(missing_ok=True)
         for method_id, run_dir, key in started:
             if is_complete(run_dir, key):
                 outputs[method_id] = run_dir / "output" / "output.h5ad"

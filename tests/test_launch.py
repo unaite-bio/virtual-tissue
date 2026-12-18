@@ -76,6 +76,28 @@ def test_second_launch_does_no_work(fused, monkeypatch):
     assert ran == []
 
 
+def test_experiment_already_running_is_skipped_and_its_lock_is_released(
+    dataset, results, tmp_path, monkeypatch, capsys
+):
+    methods = [{"random_features": {"n_features": 7}}]
+    path = write_experiment(tmp_path / "twice.yaml", dataset, methods)
+    outer, inner = [], []
+
+    def run_while_another_launch_holds_the_lock(self, tasks):
+        outer.extend(tasks)
+        assert len(list(results.glob("runs/random_features/*/LOCK"))) == 1
+        monkeypatch.setattr(LocalExecutor, "run", lambda self, tasks: inner.extend(tasks))
+        assert not launch.launch_experiment(path)
+        monkeypatch.undo()
+        LocalExecutor.run(self, tasks)
+
+    monkeypatch.setattr(LocalExecutor, "run", run_while_another_launch_holds_the_lock)
+    assert launch.launch_experiment(path)
+    assert len(outer) == 1 and inner == []
+    assert "running  runs" in capsys.readouterr().out
+    assert list(results.glob("runs/random_features/*/LOCK")) == []
+
+
 def test_failing_method_writes_failed_json_and_exits_with_1(dataset, results, tmp_path):
     methods = [{"mean_intensity": {"cofactor": 0}}]
     path = write_experiment(tmp_path / "failing.yaml", dataset, methods)
@@ -104,6 +126,13 @@ def test_malformed_experiment_is_refused_with_its_reason(dataset, tmp_path, chan
     path.write_text(yaml.safe_dump(content), encoding="utf-8")
     with pytest.raises(ValueError, match=reason):
         launch.launch_experiment(path)
+
+
+def test_launch_command_prints_the_refusal_without_a_traceback(dataset, tmp_path):
+    path = write_experiment(tmp_path / "bad.yaml", dataset, [])
+    with pytest.raises(SystemExit) as stop:
+        main(["launch", str(path)])
+    assert "methods must be a non-empty list" in str(stop.value)
 
 
 def test_empty_experiment_file_is_refused(tmp_path):

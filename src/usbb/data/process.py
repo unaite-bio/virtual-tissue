@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import os
-import shutil
+import uuid
 from pathlib import Path
 
 import anndata as ad
@@ -14,6 +13,7 @@ from PIL import Image
 from usbb.data.schema import read_store
 from usbb.io import write_h5ad
 from usbb.run import folder_hash as bundle_key  # the run key hashes bundles the same way
+from usbb.run import publish
 
 UPSAMPLING_TOLERANCE = 0.05
 
@@ -135,14 +135,10 @@ def _modality_file(store, unit_type: str, name: str, spec) -> ad.AnnData:
 def _write_bundle(files: dict, out_root) -> Path:
     """Write one h5ad per modality to `<out_root>/bundles/<bundle_key[:16]>/`; return the folder."""
     bundles = Path(out_root) / "bundles"
-    staging = bundles / f"tmp-{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
+    staging = bundles / f"tmp-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
     for name, adata in files.items():
         write_h5ad(adata, staging / f"{name}.h5ad")
     final = bundles / bundle_key(staging)[:16]
-    if final.exists():
-        shutil.rmtree(staging)
-    else:
-        staging.rename(final)
+    publish(staging, final)
     return final
