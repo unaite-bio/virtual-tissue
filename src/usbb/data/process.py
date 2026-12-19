@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import shutil
+import uuid
 from pathlib import Path
 
 import anndata as ad
@@ -14,6 +14,7 @@ from PIL import Image
 from usbb.data.schema import read_store
 from usbb.io import write_h5ad
 from usbb.run import folder_hash as bundle_key  # the run key hashes bundles the same way
+from usbb.run import publish
 
 UPSAMPLING_TOLERANCE = 0.05
 
@@ -42,7 +43,7 @@ def prepare(store_paths, card, unit_type: str, split, out_root):
     if not files:
         raise ValueError(f"{card.method_id} has no matrix or image input to prepare")
     if split is None:
-        return None, _write_bundle(files, out_root)
+        return None, publish_bundle(files, out_root)
     obs = next(iter(files.values())).obs
     if split["by"] not in obs:
         raise ValueError(
@@ -54,10 +55,10 @@ def prepare(store_paths, card, unit_type: str, split, out_root):
     test = obs[split["by"]].isin(split["test"]).to_numpy()
     if test.all() or not test.any():
         raise ValueError(f"split {split} leaves no {'train' if test.all() else 'test'} units")
-    train_dir = _write_bundle(
+    train_dir = publish_bundle(
         {name: adata[~test].copy() for name, adata in files.items()}, out_root
     )
-    test_dir = _write_bundle({name: adata[test].copy() for name, adata in files.items()}, out_root)
+    test_dir = publish_bundle({name: adata[test].copy() for name, adata in files.items()}, out_root)
     return train_dir, test_dir
 
 
@@ -132,17 +133,20 @@ def _modality_file(store, unit_type: str, name: str, spec) -> ad.AnnData:
     )
 
 
-def _write_bundle(files: dict, out_root) -> Path:
-    """Write one h5ad per modality to `<out_root>/bundles/<bundle_key[:16]>/`; return the folder."""
+def publish_bundle(files: dict, out_root) -> Path:
+    """Publish `<out_root>/bundles/<bundle_key[:16]>/` with one `<name>.h5ad` per entry; return it.
+
+    An entry is an AnnData to write or the path of an h5ad to copy. The files go to a staging
+    folder with a random name first, so jobs building the same bundle never share a folder.
+    """
     bundles = Path(out_root) / "bundles"
-    staging = bundles / f"tmp-{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
+    staging = bundles / f"tmp-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
-    for name, adata in files.items():
-        write_h5ad(adata, staging / f"{name}.h5ad")
+    for name, entry in files.items():
+        if isinstance(entry, ad.AnnData):
+            write_h5ad(entry, staging / f"{name}.h5ad")
+        else:
+            shutil.copyfile(entry, staging / f"{name}.h5ad")
     final = bundles / bundle_key(staging)[:16]
-    if final.exists():
-        shutil.rmtree(staging)
-    else:
-        staging.rename(final)
+    publish(staging, final)
     return final

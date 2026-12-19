@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import random
 import shutil
 import time
 import traceback
+import uuid
 from importlib.metadata import distributions
 from pathlib import Path
 
@@ -77,6 +77,16 @@ def is_complete(run_dir, key) -> bool:
     """True when run_dir holds a published output made with this run key."""
     record = Path(run_dir) / "output" / "RUN.json"
     return record.exists() and json.loads(record.read_text(encoding="utf-8"))["run_key"] == key
+
+
+def publish(staging, final) -> None:
+    """Rename staging to final; if final exists, another job published the same content first."""
+    try:
+        staging.rename(final)
+    except OSError:
+        if not final.exists():
+            raise
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _refusals(card, method, inp) -> list:
@@ -160,10 +170,14 @@ def run_method(
     """Run one method on a test bundle and publish <run_dir>/output/; return its output.h5ad."""
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
-    output, staging = run_dir / "output", run_dir / f"output.tmp-{os.getpid()}"
+    output, staging = run_dir / "output", run_dir / f"output.tmp-{uuid.uuid4().hex}"
     started, key = time.time(), None
     try:
         card = card_by_id(method_id)
+        key = run_key(card, params, seed, train_dir, test_dir, env_lock)
+        if is_complete(run_dir, key):  # published by an earlier attempt: read nothing, load nothing
+            (run_dir / "FAILED.json").unlink(missing_ok=True)
+            return output / "output.h5ad"
         method = load_method(card, params, seed, model_dir)
         bundles = {"test": read_input(test_dir)}
         if card.fit_mode == "fitted" and train_dir:
@@ -177,9 +191,6 @@ def run_method(
             reasons.append("a fitted method needs a train bundle")
         if reasons:
             raise InputRefused(f"{method_id} refuses its input: " + "; ".join(reasons))
-        key = run_key(card, params, seed, train_dir, test_dir, env_lock)
-        if is_complete(run_dir, key):
-            return output / "output.h5ad"
         _seed(seed)
         method.load()
         frozen_state = _state_digest(method) if card.fit_mode == "frozen" else None
@@ -218,17 +229,20 @@ def run_method(
             "host": platform.node(),
             "packages": dict(sorted((d.metadata["Name"], d.version) for d in distributions())),
         }
-        staging.mkdir(exist_ok=True)
+        staging.mkdir()
         write_output(staging / "output.h5ad", test, latents, uns)
         (staging / "RUN.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
-        if output.exists():
+        if output.exists() and not is_complete(run_dir, key):  # left by a run with other settings
             shutil.rmtree(output)
-        staging.rename(output)
+        publish(staging, output)
     except Exception as error:
         shutil.rmtree(staging, ignore_errors=True)
         failure = {"method_id": method_id, "run_key": key, "error": type(error).__name__}
         failure.update(message=str(error), traceback=traceback.format_exc())
         (run_dir / "FAILED.json").write_text(json.dumps(failure, indent=2), encoding="utf-8")
+        # Checked after writing: a job that publishes this run removes FAILED.json once it has.
+        if is_complete(run_dir, key):
+            (run_dir / "FAILED.json").unlink(missing_ok=True)
         raise
     (run_dir / "FAILED.json").unlink(missing_ok=True)
     return output / "output.h5ad"

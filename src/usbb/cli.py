@@ -54,16 +54,20 @@ def main(argv=None) -> None:
             args.env_lock,
         )
         print(output)
-    elif args.command == "launch":
-        from usbb.launch import launch_experiment  # scipy and tifffile exist in the core env only
+        return
+    try:
+        if args.command == "launch":
+            from usbb.launch import launch_experiment  # scipy, tifffile: core env only
 
-        if not launch_experiment(args.experiment):
-            raise SystemExit(1)
-    else:
-        from usbb.data.schema import read_store  # scipy and tifffile exist in the core env only
+            if not launch_experiment(args.experiment):
+                raise SystemExit(1)
+        else:
+            from usbb.data.schema import read_store  # scipy, tifffile: core env only
 
-        read_store(args.store)
-        print(f"{args.store} is a valid usbb store")
+            read_store(args.store)
+            print(f"{args.store} is a valid usbb store")
+    except ValueError as refusal:  # a refused experiment or store: show its list, no traceback
+        raise SystemExit(f"usbb {args.command}: {refusal}") from None
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ summary: "One modality of a train or test bundle: raw values or image patches pe
 description: |
   A bundle is a folder with one such file per input the method card names, called `<modality>.h5ad`.
   Fusers receive copies of upstream method outputs instead (`<method_id>.h5ad`, see file_output.yaml).
-  All files of a bundle share the same obs_names, the unit ids `<store_id>:<instance_id>`, in the same order.
+  All files of a bundle share the same obs_names, the unit ids `<store_id>:<unit id>`, in the same order.
   A matrix modality holds `layers/counts` when `uns/value_scale` is raw_counts, `layers/intensity` otherwise, and no X.
   An image modality holds `obsm/patches` and `uns/patch`, cut at the method card's geometry.
   Inputs carry no labels.
