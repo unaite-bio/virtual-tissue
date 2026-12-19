@@ -5,7 +5,7 @@ import pytest
 
 tifffile = pytest.importorskip("tifffile")
 
-from usbb.data.process import bundle_key, cut_patches, prepare
+from usbb.data.process import bundle_key, cut_patches, prepare, publish_bundle
 from usbb.data.schema import write_store
 from usbb.data.synthetic import synthetic_store
 from usbb.io import check_file, read_input
@@ -84,6 +84,16 @@ def test_bundle_folder_is_named_by_its_content(store, tmp_path):
     _, first = prepare([store], card(rna=RNA), "spot", None, tmp_path)
     _, again = prepare([store], card(rna=RNA), "spot", None, tmp_path)
     assert first == again and first.name == bundle_key(first)[:16]
+
+
+def test_bundle_of_copied_files_is_published_once_under_its_content(store, tmp_path):
+    _, upstream = prepare([store], card(rna=RNA), "spot", None, tmp_path)
+    files = {"upstream": upstream / "rna.h5ad"}
+    first = publish_bundle(files, tmp_path / "fuser")
+    again = publish_bundle(files, tmp_path / "fuser")
+    assert first == again and first.name == bundle_key(first)[:16]
+    assert [p.name for p in (tmp_path / "fuser" / "bundles").iterdir()] == [first.name]
+    assert (first / "upstream.h5ad").read_bytes() == files["upstream"].read_bytes()
 
 
 def test_image_coarser_than_the_card_is_refused(store, tmp_path):
