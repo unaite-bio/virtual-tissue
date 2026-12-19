@@ -237,10 +237,12 @@ def run_method(
         publish(staging, output)
     except Exception as error:
         shutil.rmtree(staging, ignore_errors=True)
-        if not is_complete(run_dir, key):  # another job published this run; its output stands
-            failure = {"method_id": method_id, "run_key": key, "error": type(error).__name__}
-            failure.update(message=str(error), traceback=traceback.format_exc())
-            (run_dir / "FAILED.json").write_text(json.dumps(failure, indent=2), encoding="utf-8")
+        failure = {"method_id": method_id, "run_key": key, "error": type(error).__name__}
+        failure.update(message=str(error), traceback=traceback.format_exc())
+        (run_dir / "FAILED.json").write_text(json.dumps(failure, indent=2), encoding="utf-8")
+        # Checked after writing: a job that publishes this run removes FAILED.json once it has.
+        if is_complete(run_dir, key):
+            (run_dir / "FAILED.json").unlink(missing_ok=True)
         raise
     (run_dir / "FAILED.json").unlink(missing_ok=True)
     return output / "output.h5ad"
