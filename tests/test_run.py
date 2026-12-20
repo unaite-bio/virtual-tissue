@@ -18,7 +18,7 @@ from usbb.card import card_by_id
 from usbb.cli import main
 from usbb.io import read_input
 from usbb.method import Method
-from usbb.run import InputRefused, run_key, run_method
+from usbb.run import InputRefused, publish, run_key, run_method
 
 
 class Centre(Method):
@@ -108,6 +108,64 @@ def test_success_publishes_only_output_and_clears_an_earlier_failure(
         run_method("toy", None, test, tmp_path / "run")
     run_method("toy", train, test, tmp_path / "run")
     assert [p.name for p in (tmp_path / "run").iterdir()] == ["output"]
+
+
+def test_job_that_finishes_second_keeps_the_output_published_first(register, train, test, tmp_path):
+    register(Identity, fit_mode="frozen")
+    first = run_method("toy", train, test, tmp_path / "first")
+
+    class Rival(Identity):
+        def transform(self, inp):
+            shutil.copytree(first.parent, tmp_path / "run" / "output")  # the other job publishes
+            (tmp_path / "run" / "output" / "from_first_job").touch()
+            return super().transform(inp)
+
+    register(Rival, fit_mode="frozen")
+    run_method("toy", train, test, tmp_path / "run")
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == ["output"]
+    assert (tmp_path / "run" / "output" / "from_first_job").exists()
+
+
+def test_retry_of_a_published_run_reads_nothing_and_keeps_its_output(
+    register, test, tmp_path, monkeypatch
+):
+    register(Identity, fit_mode="frozen")
+    path = run_method("toy", None, test, tmp_path / "run")
+
+    def out_of_memory(folder):
+        raise MemoryError
+
+    monkeypatch.setattr("usbb.run.read_input", out_of_memory)
+    assert run_method("toy", None, test, tmp_path / "run") == path
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == ["output"]
+
+
+def test_job_failing_after_another_published_the_run_writes_no_failure(register, test, tmp_path):
+    register(Identity, fit_mode="frozen")
+    first = run_method("toy", None, test, tmp_path / "first")
+
+    class Doomed(Identity):
+        def transform(self, inp):
+            shutil.copytree(first.parent, tmp_path / "run" / "output")  # the other job publishes
+            raise MemoryError
+
+    register(Doomed, fit_mode="frozen")
+    with pytest.raises(MemoryError):
+        run_method("toy", None, test, tmp_path / "run")
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == ["output"]
+
+
+def test_publish_keeps_the_folder_that_exists_and_raises_otherwise(tmp_path):
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "file").write_text(name)
+    publish(tmp_path / "first", tmp_path / "final")
+    publish(tmp_path / "second", tmp_path / "final")
+    assert (tmp_path / "final" / "file").read_text() == "first"
+    assert not (tmp_path / "second").exists()
+    (tmp_path / "third").mkdir()
+    with pytest.raises(OSError):
+        publish(tmp_path / "third", tmp_path / "missing" / "final")
 
 
 def test_card_refusals_come_before_load_and_all_at_once(register, test, tmp_path):

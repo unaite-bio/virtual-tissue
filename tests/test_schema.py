@@ -3,7 +3,8 @@ import pytest
 
 tifffile = pytest.importorskip("tifffile")
 
-from usbb.data.schema import SchemaError, read_store, validate
+from usbb.cli import main
+from usbb.data.schema import SchemaError, read_store, validate, write_store
 from usbb.data.synthetic import synthetic_store
 
 
@@ -60,6 +61,20 @@ def test_values_of_the_wrong_shape_are_violations_not_crashes(store, key, value,
     store.info[key] = value
     with pytest.raises(SchemaError, match=message):
         validate(store)
+
+
+def test_pixel_coordinates_on_a_coarse_image_fail_the_spot_spacing(store):
+    store.tables["spot_rna"].obsm["spatial"] /= 3.28  # pixels of a 3.28 µm/px image stay inside it
+    with pytest.raises(SchemaError, match="spot spacing is 30 µm"):
+        validate(store)
+
+
+def test_validate_command_prints_the_violations_without_a_traceback(store):
+    del store.info["licence"]
+    write_store(store.folder, store.info, store.tables)
+    with pytest.raises(SystemExit) as stop:
+        main(["validate", str(store.folder)])
+    assert "store.yaml lacks licence" in str(stop.value)
 
 
 def test_registration_qc_must_be_a_mapping(store):

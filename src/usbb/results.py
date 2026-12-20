@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +26,7 @@ def finished_runs(results) -> list[Run]:
 
     Runs of one method, parameters, seed and inputs differ only by card, code or lock, so only the
     latest counts. A run folder with a FAILED.json had its latest attempt fail and is left out.
+    A run whose method has no card any more (renamed or removed) is left out with a warning.
     """
     latest = {}
     for record_path in sorted(Path(results).glob("runs/*/*/output/RUN.json")):
@@ -34,7 +36,15 @@ def finished_runs(results) -> list[Run]:
         setting = json.dumps([record[key] for key in SETTING], sort_keys=True)
         if setting not in latest or record["started"] > latest[setting][0]["started"]:
             latest[setting] = record, record_path
-    return [
-        Run(card_by_id(record["method_id"]), record, path.with_name("output.h5ad"))
-        for record, path in latest.values()
-    ]
+    runs = []
+    for record, path in latest.values():
+        try:
+            card = card_by_id(record["method_id"])
+        except FileNotFoundError:
+            warnings.warn(
+                f"{path.parents[1]} is left out: method {record['method_id']} has no card",
+                stacklevel=2,
+            )
+            continue
+        runs.append(Run(card, record, path.with_name("output.h5ad")))
+    return runs
