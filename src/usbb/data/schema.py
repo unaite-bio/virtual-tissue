@@ -11,10 +11,13 @@ import tifffile
 import yaml
 from anndata import AnnData
 from scipy import sparse
+from scipy.spatial import cKDTree
+
+from usbb.card import UNIT_TYPES, VALUE_SCALES
 
 SCHEMA_VERSION = 1
 SPOT_RADIUS_UM = 27.5  # also how far a unit centre may lie outside the H&E image
-UNITS = ("spot", "pseudospot", "cell")
+SPOT_PITCH_UM = 100.0  # Visium spot spacing; catches pixel coordinates on a coarse H&E image
 INFO_KEYS = (
     "schema_version",
     "dataset_key",
@@ -28,7 +31,6 @@ INFO_KEYS = (
     "registration",
     "provenance",
 )
-VALUE_SCALES = ("raw_counts", "raw_intensity", "background_subtracted", "scaled", "arcsinh")
 OBS_COLUMNS = ("section_id", "sample_id", "patient_id")
 PROTEIN_VAR_COLUMNS = ("protein_name", "is_control", "mapping_source")
 PAIRINGS = ["adjacent_section", "same_section"]
@@ -171,8 +173,8 @@ def _info_problems(info, tables) -> list:
 
 def _table_problems(store, name, adata, extent) -> list:
     unit, _, modality = name.partition("_")
-    if unit not in UNITS or not modality:
-        return [f"name is not <unit>_<modality> with unit in {list(UNITS)}"]
+    if unit not in UNIT_TYPES or not modality:
+        return [f"name is not <unit>_<modality> with unit in {list(UNIT_TYPES)}"]
     problems = []
     if adata.uns.get("modality") != modality:
         problems.append(f'uns["modality"] must be {modality!r}')
@@ -208,6 +210,13 @@ def _table_problems(store, name, adata, extent) -> list:
             | (spatial[:, column] > high + SPOT_RADIUS_UM)
         ).any():
             problems.append(f'obsm["spatial"] {axis} lies outside the H&E image')
+    if unit == "spot" and adata.n_obs > 1:
+        pitch = np.median(cKDTree(spatial).query(spatial, k=2)[0][:, 1])
+        if not SPOT_PITCH_UM / 2 <= pitch <= SPOT_PITCH_UM * 2:
+            problems.append(
+                f'obsm["spatial"] spot spacing is {pitch:.0f} µm, not near {SPOT_PITCH_UM:.0f}; '
+                "are the coordinates in µm?"
+            )
     return problems
 
 
