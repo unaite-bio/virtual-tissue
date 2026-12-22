@@ -258,7 +258,9 @@ def mar21_tissue(pad=60):
     frame = 110  # fiducial frame
     vis_mask[:frame] = vis_mask[-frame:] = False
     vis_mask[:, :frame] = vis_mask[:, -frame:] = False
-    vis_mask = remove_small_objects(closing(vis_mask, disk(3)), max_size=300)
+    vis_mask = remove_small_objects(
+        closing(vis_mask, disk(3)), min_size=301
+    )  # == max_size=300 (skimage>=0.26)
     groups = label(dilation(vis_mask, disk(15)))
     pieces = sorted([r for r in regionprops(groups) if r.area > 20000], key=lambda r: -r.area)
     y0, x0, y1, x1 = pieces[1].bbox  # piece 2: CODEX matches this piece only

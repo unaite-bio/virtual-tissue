@@ -38,7 +38,9 @@ import numpy as np
 import pandas as pd
 import tifffile
 import yaml
+from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
+from skimage.morphology import closing, disk, remove_small_objects
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts/Causer_et_al_2023")]
@@ -294,6 +296,20 @@ inside = (cxy >= edge).all(1) & (cxy[:, 0] <= w_um - edge) & (cxy[:, 1] <= h_um 
 cells_outside = int((~inside).sum())
 assert cell.obs["spot_barcode"].isna().values[~inside].all(), "a dropped cell belongs to a spot"
 cell = cell[inside].copy()
+
+# Flag cells that land on H&E tissue. Same threshold as mar21_tissue (smoothed grey < 200) but without its
+# 110 px fiducial-frame blanking, which would hide the top edge of piece 2; fiducial dots go with small
+# objects. Pale tissue (faint stroma) can fall above the threshold, so off-tissue counts are an upper bound.
+he_tissue = ndi.gaussian_filter(he_full.mean(axis=2), 2) < 200
+he_tissue = remove_small_objects(closing(he_tissue, disk(3)), min_size=301)
+cpx = np.round(cell.obsm["spatial"] / um_per_hires + [X0, Y0]).astype(int)
+cpx = np.clip(cpx, 0, [he_full.shape[1] - 1, he_full.shape[0] - 1])
+cell.obs["on_he_tissue"] = he_tissue[cpx[:, 1], cpx[:, 0]]
+off = ~cell.obs["on_he_tissue"].to_numpy()
+in_spot = cell.obs["spot_barcode"].notna().to_numpy()
+off_spots = cell.obs["spot_barcode"][off & in_spot].nunique()
+assert not (off & in_spot & (cpx[:, 1] < 110)).any(), "a top-overhang cell is assigned to a spot"
+top_band = cpx[:, 1] < 110  # above the H&E top edge of piece 2 (hires row ~110): the overhang
 assert not np.isnan(spot_protein.X).any()
 
 # --------------------------------------------- selection metric and validation results
@@ -577,6 +593,17 @@ store = {
     ],
     "protein_marker_qc": MARKER_QC,
     "known_limitations": [
+        (
+            f"CODEX overhangs the top edge of the H&E tissue by ~190-380 um (measured 2026-12-15) along the whole width while the "
+            f"bottom edge matches within ~50 um, so this is local error, not covered by residual_um. "
+            f"{int(off.sum())} of {cell.n_obs} cells ({off.mean():.0%}) land on blank H&E "
+            f"(cell_protein.obs['on_he_tissue'] == False; {int((off & top_band).sum())} of them in the top overhang). "
+            f"No cell in the top overhang is assigned to a spot ({int((off & top_band & in_spot).sum())}), so "
+            f"spot-level files and scores do not use it. Elsewhere {int((off & in_spot).sum())} off-tissue cells "
+            f"sit in {off_spots} spots, probably pale tissue or gaps the threshold misses (not checked). Filter on on_he_tissue "
+            "for cell-level work. Cause of the overhang not resolved: serial-section difference or B-spline "
+            "4x4 too coarse at the edge."
+        ),
         (
             "he.tif is the Space Ranger hires PNG (~3.28 um/px); the full-resolution H&E is not public. "
             "Much coarser than the ~0.5 um/px most pathology foundation encoders were trained at."
