@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "configs/causer2023_concordance_spec.yaml"
 MAR = ROOT / "data/Causer_et_al_2023/Visium_S01_MAR21"
 SPOT_RADIUS_UM = 27.5
+SPOT_PITCH_UM = 100.0  # Visium centre-to-centre distance
 CARCINOMA, LYMPHOCYTE = "Invasive carcinoma", "Lymphocytes"
 PANCK_LOG1P_CUT = 1.2  # PanCK+ for the selection metric: log1p(cell mean) > 1.2 (notebook cell 13)
 
@@ -253,7 +254,12 @@ def mar21_tissue(pad=60):
 
     he = np.asarray(Image.open(MAR / "spatial/tissue_hires_image.png"))[..., :3]
     sf = json.loads((MAR / "spatial/scalefactors_json.json").read_text())
-    um_per_fullres = 55 / sf["spot_diameter_fullres"]  # Visium spot = 55 um
+    # um scale from the Visium lattice: spot centres are 100 um apart (10x Visium documentation).
+    # Not 55 / spot_diameter_fullres: Space Ranger's spot_diameter_fullres spans a nominal 65 um spot
+    # (diameter / pitch = 0.648 on MAR21), so that ratio made every um 15% too small.
+    pos = np.loadtxt(MAR / "spatial/tissue_positions_list.csv", delimiter=",", usecols=(4, 5))
+    d = cKDTree(pos).query(pos, k=7)[0][:, 1:]
+    um_per_fullres = SPOT_PITCH_UM / float(np.median(d[d < 1.2 * d[:, :1]]))
     vis_mask = ndi.gaussian_filter(he.mean(axis=2), 2) < 200
     frame = 110  # fiducial frame
     vis_mask[:frame] = vis_mask[-frame:] = False

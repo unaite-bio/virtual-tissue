@@ -27,6 +27,7 @@ Usage: python scripts/Causer_et_al_2023/build_causer_store.py
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from datetime import date
@@ -39,6 +40,7 @@ import pandas as pd
 import tifffile
 import yaml
 from scipy import ndimage as ndi
+from scipy import sparse
 from scipy.spatial import cKDTree
 from skimage.morphology import closing, disk, remove_small_objects
 
@@ -60,9 +62,18 @@ from usbb.data.schema import SCHEMA_VERSION, read_store
 ALIGNED = ROOT / "data/aligned_files/codex_alignment/codex_S01_mar21_aligned.h5ad"
 TRANSFORM = ALIGNED.with_name("codex_S01_mar21_transform.h5")
 OUT = ROOT / "data/aligned_files/causer2023_store/S01_MAR21_piece2"
+SPEC = ROOT / "configs/causer2023_concordance_spec.yaml"
+STORE_FILES = {
+    "spot_rna",
+    "spot_protein",
+    "cell_protein",
+}  # + he.tif, store.yaml, concordance_spec.yaml
 
-EXPECTED_AUC, EXPECTED_RHO = 0.944, 0.299  # notebook cell 66
-EXPECTED_AUC_FIXED = 0.9473  # fixed-set kernel AUC, scored by the validation scripts
+EXPECTED_AUC, EXPECTED_RHO = (
+    0.916,
+    0.282,
+)  # register_codex.py at the 100 um lattice scale (2026-12-22)
+EXPECTED_AUC_FIXED = 0.9251  # fixed-set kernel AUC, same registration
 VALIDATION = OUT.parent / OUT.name  # prefix of the validation CSVs written beside the folder
 STORE_ID = "causer2023_S01_MAR21_piece2"
 # CODEX marker -> gene symbol of the antibody target (antibodies listed in Causer 2023 Methods).
@@ -308,8 +319,6 @@ cell.obs["on_he_tissue"] = he_tissue[cpx[:, 1], cpx[:, 0]]
 off = ~cell.obs["on_he_tissue"].to_numpy()
 in_spot = cell.obs["spot_barcode"].notna().to_numpy()
 off_spots = cell.obs["spot_barcode"][off & in_spot].nunique()
-assert not (off & in_spot & (cpx[:, 1] < 110)).any(), "a top-overhang cell is assigned to a spot"
-top_band = cpx[:, 1] < 110  # above the H&E top edge of piece 2 (hires row ~110): the overhang
 assert not np.isnan(spot_protein.X).any()
 
 # --------------------------------------------- selection metric and validation results
@@ -360,6 +369,19 @@ tifffile.imwrite(
     ),
 )
 
+shutil.copyfile(
+    SPEC, OUT / "concordance_spec.yaml"
+)  # the frozen spec the independent checks follow
+spec = yaml.safe_load(SPEC.read_text())
+spec_added_in = subprocess.run(
+    ["git", "-C", ROOT, "log", "--diff-filter=A", "--format=%h", "--", SPEC.relative_to(ROOT)],
+    check=True,
+    capture_output=True,
+    text=True,
+).stdout.split()
+if not spec_added_in:
+    raise SystemExit(f"{SPEC} is not committed; commit it before building the store")
+
 files = {
     k: {"path": f, "sha256": sha256(OUT / f)}
     for k, f in [
@@ -367,6 +389,7 @@ files = {
         ("spot_protein", "spot_protein.h5ad"),
         ("cell_protein", "cell_protein.h5ad"),
         ("he", "he.tif"),
+        ("concordance_spec", "concordance_spec.yaml"),
     ]
 }
 files["spot_rna"].update(n_obs=spot_rna.n_obs, n_vars=spot_rna.n_vars, value_scale="raw_counts")
@@ -424,7 +447,8 @@ store = {
         "origin": "centre of he.tif pixel (0, 0)",
         "pixel_to_um": "x_um = col * pixel_size_um; y_um = row * pixel_size_um",
         "pixel_size_um": round(um_per_hires, 6),
-        "pixel_size_source": "55 um / spot_diameter_fullres / tissue_hires_scalef (scalefactors_json.json)",
+        "pixel_size_source": "100 um Visium spot pitch (median lattice spacing of tissue_positions_list.csv) / "
+        "tissue_hires_scalef; not 55 / spot_diameter_fullres, which spans a nominal 65 um spot",
         "origin_in_visium_fullres_px": [
             round(float(origin_um[0] / um_per_fullres), 3),
             round(float(origin_um[1] / um_per_fullres), 3),
@@ -482,15 +506,13 @@ store = {
                 "auc_shift": {
                     "peak_dx_um": rnd(offset.loc["AUC", "peak_dx"]),
                     "peak_dy_um": rnd(offset.loc["AUC", "peak_dy"]),
-                    "auc_at_peak_vs_0": "0.959 at (0, -70) vs 0.947 at (0, 0) (direct rescore, 2026-12-14)",
+                    "auc_at_0": rnd(offset.loc["AUC", "score_at_0"]),
                     "boot_offset_median_um": rnd(offset.loc["AUC", "boot_offset_median"]),
                     "boot_offset_95_um": rnd(offset.loc["AUC", "boot_offset_95"]),
                     "frac_at_grid_edge": rnd(offset.loc["AUC", "frac_at_grid_edge"]),
-                    "direction": "95% of bootstrap peaks have dy < 0, median peak (0, -50) um "
-                    "(diagnostic run 2026-12-14, not written to the CSV)",
-                    "status": "unresolved: the circular selection metric prefers moving CODEX ~50 um in -y; "
-                    "edge 2 centres on 0 and its 95% dy interval (-50, 50) does not exclude it. 42% of "
-                    "AUC peaks hit the grid edge, so a wider grid is needed to place the AUC peak.",
+                    "status": "agrees with edge 2: both peak within 20 um of zero shift",
+                    "history": "before the 2026-12-22 scale fix the AUC peaked at (0, -70) um, against edge 2 "
+                    "at (0, 0); that -y preference went with the 18% scale error and the top-edge overhang.",
                 },
                 "selection_metric": {
                     "name": "auc_fixed_carcinoma_vs_lymphocyte",
@@ -509,11 +531,21 @@ store = {
                     "spearman_cells_vs_haematoxylin": rnd(rho),
                 },
                 "independent_checks": {
-                    "spec": "configs/causer2023_concordance_spec.yaml",
+                    "spec": {
+                        "file": "concordance_spec.yaml",
+                        "source": str(SPEC.relative_to(ROOT)),
+                        "spec_version": str(spec["spec_version"]),
+                        "status": spec["status"],
+                        "frozen_at": str(spec["frozen_at"]),
+                        "added_in_git": spec_added_in[-1],
+                        "sha256": files["concordance_spec"]["sha256"],
+                    },
                     "edge1_visium_vs_labels": {
                         "somers_d_macro": rnd(e1["somers_d"]),
                         "p": rnd(e1["p"]),
-                        "result": "fails P1 under the undefined-null rule (weak null)",
+                        "p_nan_nulls_dropped": rnd(e1["p_nan_dropped"]),
+                        "result": "fails P1 if undefined nulls count as exceeding (spec rule); "
+                        "passes if they are dropped. Strong null: lattice shifts keep much of the structure.",
                         **edge1_src,
                     },
                     "edge2_visium_vs_codex": {
@@ -525,17 +557,22 @@ store = {
                     "edge3_codex_vs_labels": {
                         "somers_d_macro": rnd(edge3["edge3_macro"]),
                         "p": rnd(edge3["edge3_p"]),
+                        "lymphoid_somers_d": rnd(edge3["lymphoid"]),
                         "result": "fail; CD68-before-CD45 gating sends the lymphocyte aggregate to myeloid",
                         **edge3_src,
                     },
                     "landmark_macrophage_hotspot": {
                         "centroid_offset_um": rnd(edge3["lm_offset_um"]),
                         "dice": rnd(edge3["lm_dice"]),
-                        "result": "mismatch (report only); same gating cause as edge 3",
+                        "enrichment": rnd(edge3["lm_enrichment"]),
+                        "enrichment_p": rnd(edge3["lm_enrichment_p"]),
+                        "result": "report only: hotspots enriched beyond the null but centroids far apart; "
+                        "same gating cause as edge 3",
                     },
                     "rna_protein_primary": {
                         "spearman_at_0": rnd(offset.loc["rna_prot_primary", "score_at_0"]),
-                        "result": "flat over +-100 um (range 0.04); cannot localise the offset",
+                        "smoothed_range": rnd(offset.loc["rna_prot_primary", "smoothed_range"]),
+                        "result": "near-flat over +-100 um; cannot localise the offset",
                     },
                 },
             },
@@ -569,13 +606,13 @@ store = {
             "reference": "he",
             "kind": "affine",
             "baked": True,
-            "method": "Space Ranger fiducial alignment of the same section; um scale = 55 um spot diameter / "
-            "spot_diameter_fullres; origin shifted to the he.tif crop",
+            "method": "Space Ranger fiducial alignment of the same section; um scale from the 100 um spot "
+            "pitch; origin shifted to the he.tif crop",
             "software": SPACERANGER,
             "qc": {
                 "status": "missing",
-                "reason": "same section as the H&E; Space Ranger reports no registration residual. The 55 um "
-                "spot diameter defines the um scale of every file in this store.",
+                "reason": "same section as the H&E; Space Ranger reports no registration residual. The 100 um "
+                "spot pitch defines the um scale of every file in this store (spots are 55 um across).",
             },
         },
         {
@@ -594,18 +631,15 @@ store = {
     "protein_marker_qc": MARKER_QC,
     "known_limitations": [
         (
-            f"CODEX overhangs the top edge of the H&E tissue by ~190-380 um (measured 2026-12-15) along the whole width while the "
-            f"bottom edge matches within ~50 um, so this is local error, not covered by residual_um. "
             f"{int(off.sum())} of {cell.n_obs} cells ({off.mean():.0%}) land on blank H&E "
-            f"(cell_protein.obs['on_he_tissue'] == False; {int((off & top_band).sum())} of them in the top overhang). "
-            f"No cell in the top overhang is assigned to a spot ({int((off & top_band & in_spot).sum())}), so "
-            f"spot-level files and scores do not use it. Elsewhere {int((off & in_spot).sum())} off-tissue cells "
-            f"sit in {off_spots} spots, probably pale tissue or gaps the threshold misses (not checked). Filter on on_he_tissue "
-            "for cell-level work. Cause of the overhang not resolved: serial-section difference or B-spline "
-            "4x4 too coarse at the edge."
+            "(cell_protein.obs['on_he_tissue'] == False): CODEX is a serial section and the registration is "
+            "not exact at the edges. Before the 2026-12-22 scale fix the CODEX overhung the top edge by "
+            "190-380 um; after it, the top and bottom edges match within ~50 um in most strips (one strip "
+            f"-108 um). {int((off & in_spot).sum())} off-tissue cells sit in {off_spots} spots, probably pale "
+            "tissue or gaps the threshold misses (not checked). Filter on on_he_tissue for cell-level work."
         ),
         (
-            "he.tif is the Space Ranger hires PNG (~3.28 um/px); the full-resolution H&E is not public. "
+            "he.tif is the Space Ranger hires PNG (~3.86 um/px); the full-resolution H&E is not public. "
             "Much coarser than the ~0.5 um/px most pathology foundation encoders were trained at."
         ),
         "CODEX is a serial section: spot-level RNA-protein agreement is capped by real tissue differences.",
@@ -633,6 +667,54 @@ store = {
 )
 
 read_store(OUT)  # raises SchemaError listing every schema v1 violation
+
+
+def check_output(folder):
+    """Re-read the written folder and assert the output criteria beyond schema v1."""
+    names = {f.name for f in folder.iterdir() if not f.name.startswith(".")}
+    want = {f"{t}.h5ad" for t in STORE_FILES} | {"he.tif", "store.yaml", "concordance_spec.yaml"}
+    assert names == want, f"folder holds {sorted(names)}, expected {sorted(want)}"
+    info = yaml.safe_load((folder / "store.yaml").read_text())
+    for entry in info["files"].values():
+        assert sha256(folder / entry["path"]) == entry["sha256"], (
+            f"{entry['path']} checksum mismatch"
+        )
+    tables = {t: ad.read_h5ad(folder / f"{t}.h5ad") for t in STORE_FILES}
+    for t, a in tables.items():
+        xy = np.asarray(a.obsm["spatial"])
+        assert xy.shape == (a.n_obs, 2) and np.isfinite(xy).all(), (
+            f"{t}: obsm['spatial'] not (n, 2) finite"
+        )
+        assert a.uns["value_scale"] == info["files"][t]["value_scale"], (
+            f"{t}: value_scale disagrees"
+        )
+        x = a.X.data if sparse.issparse(a.X) else np.asarray(a.X)
+        assert (x >= 0).all(), f"{t}: X has negative values, not raw"
+        if a.uns["value_scale"] == "raw_counts":
+            assert (x == np.round(x)).all(), f"{t}: X is not whole counts"
+        for c in ("section_id", "sample_id", "patient_id"):
+            assert a.obs[c].notna().all(), f"{t}: obs {c} has missing values"
+        assert set(a.obs["sample_id"]) == {SAMPLE_ID} and set(a.obs["patient_id"]) == {PATIENT_ID}
+    rna, prot = tables["spot_rna"], tables["spot_protein"]
+    assert (rna.obs_names == prot.obs_names).all() and np.array_equal(
+        rna.obsm["spatial"], prot.obsm["spatial"]
+    ), "spot_rna and spot_protein spots differ"
+    pitch = np.median(cKDTree(rna.obsm["spatial"]).query(rna.obsm["spatial"], k=2)[0][:, 1])
+    assert abs(pitch - 100) < 5, f"spot pitch {pitch:.1f}, expected ~100 um: coordinates not in um?"
+    reg = {r["moving"]: r for r in info["registration"]}
+    assert set(reg) == STORE_FILES, f"registration covers {sorted(reg)}"
+    assert all(r["method"] and r["kind"] for r in reg.values())
+    qc = reg["cell_protein"]["qc"]
+    assert isinstance(qc["residual_um"], float) and qc["residual_definition"]
+    sel = qc["selection_metric"]
+    assert sel["circular"] is True and sel["definition"] and isinstance(sel["value"], float)
+    assert {"peak_dx_um", "peak_dy_um", "status"} <= set(qc["auc_shift"])
+    assert qc["independent_checks"]["spec"]["sha256"] == sha256(SPEC), "store's spec copy is stale"
+    return pitch
+
+
+pitch = check_output(OUT)
+print(f"output criteria met (spot pitch {pitch:.1f} um)")
 print(f"wrote {OUT} (schema v{SCHEMA_VERSION} valid)")
 print(
     f"  spot_rna {spot_rna.shape}, spot_protein {spot_protein.shape}, cell_protein {cell.shape}, he {he.shape}"

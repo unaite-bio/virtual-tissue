@@ -91,12 +91,16 @@ def stretch(x):
     return np.clip((x - lo) / (hi - lo), 0, 1)
 
 
-def codex_mask_points(img):
-    """CODEX tissue mask (DAPI + PanCK, notebook cell 31) as (x, y) points in native um."""
+def codex_mask(img):
+    """CODEX tissue mask (DAPI + PanCK, notebook cell 31) on the level-3 image grid."""
     signal = ndi.gaussian_filter(stretch(img[0]) + stretch(img[6]), 4)
     mask = closing(signal > threshold_otsu(signal), disk(4))
-    mask = ndi.binary_fill_holes(remove_small_objects(opening(mask, disk(3)), max_size=400))
-    rows, cols = np.nonzero(mask)
+    return ndi.binary_fill_holes(remove_small_objects(opening(mask, disk(3)), max_size=400))
+
+
+def codex_mask_points(img):
+    """CODEX tissue mask as (x, y) points in native um."""
+    rows, cols = np.nonzero(codex_mask(img))
     return np.column_stack([cols, rows]) * UM_PER_CODEX_PX
 
 
@@ -127,7 +131,7 @@ def outline_shift(tissue, mask_pts_um, angle=ANGLE):
     return (tl + np.array([x0, y0]) - origin).astype(float)
 
 
-def warp_codex(image, shift_hires, um_per_hires, origin, shape, angle=ANGLE):
+def warp_codex(image, shift_hires, um_per_hires, origin, shape, angle=ANGLE, order=1):
     """Resample a CODEX level-3 image, rotated by `angle` and shifted, into the H&E hires frame
     whose top-left pixel is `origin` (x, y) (rot_flip convention, no flip)."""
     a = np.deg2rad(angle)
@@ -136,7 +140,7 @@ def warp_codex(image, shift_hires, um_per_hires, origin, shape, angle=ANGLE):
     def inv(xy):  # (col, row) in the H&E frame -> (col, row) in the CODEX image
         return ((xy + origin - np.asarray(shift_hires)) * um_per_hires @ R) / UM_PER_CODEX_PX
 
-    return warp(image, inv, output_shape=shape, order=1, cval=0)
+    return warp(image, inv, output_shape=shape, order=order, cval=0)
 
 
 def to_sitk(a):
